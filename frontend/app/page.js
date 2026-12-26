@@ -15,7 +15,7 @@ export default function Login() {
     catch (e) { setError(e.message); }
   };
   const list = (role) => users.filter((u) => u.role === role).map((u) => (
-    <button key={u.id} className="pick" onClick={() => enter(u)}>{u.name}{u.skills && <small>{u.skills}, {u.area}{u.vendor && <><br />{u.vendor}</>}</small>}{u.role === 'vendor' && <small>{u.team} {u.team === 1 ? 'worker' : 'workers'}</small>}</button>));
+    <button key={u.id} className="pick" onClick={() => enter(u)}>{u.name}{u.skills && <small>{u.skills}, {u.area}{u.vendor && <><br />{u.vendor}</>}</small>}</button>));
   return (
     <>
       <div className="hero"><div className="wrap"><h1>Home services dispatch</h1>
@@ -23,7 +23,6 @@ export default function Login() {
       <main className="wrap"><Alert text={error} />
         <div className="two">
           <div><h2>Customer</h2><div className="stack">{list('customer')}</div>
-            <h2 style={{ marginTop: 32 }}>Vendor</h2><div className="stack">{list('vendor')}<a href="/vendor">Open the vendor app or register a company</a></div>
             <h2 style={{ marginTop: 32 }}>Admin</h2><div className="stack">{list('admin')}</div></div>
           <div><h2>Worker</h2><div className="stack">{list('worker')}</div></div>
         </div>

@@ -8,7 +8,7 @@ import { Alert } from './Shell';
 const Data = createContext(null);
 export const useVendor = () => useContext(Data);   // { data, busy, act } shared by all vendor screens
 
-const TABS = [['/', 'Home'], ['/orders', 'Orders'], ['/workers', 'Workers'], ['/earnings', 'Earnings'], ['/profile', 'Profile']];
+const TABS = [['/', 'Home'], ['/orders', 'Orders'], ['/workers', 'Workers'], ['/earnings', 'Earnings']];
 
 function SignIn({ onDone }) {
   const [list, setList] = useState([]);
@@ -36,7 +36,7 @@ function Inside({ onLeave, children }) {
   const path = usePathname();
   return (
     <div className="vapp">
-      <header className="vtop"><div className="wrap row between"><div><b>{data?.name || 'Vendor app'}</b><br /><small>Vendor app</small></div><button onClick={onLeave}>Log out</button></div></header>
+      <header className="vtop"><div className="wrap row between"><div><b>{data?.name || 'Vendor app'}</b><br /><small><Link href="/profile">Edit company name</Link></small></div><button onClick={onLeave}>Log out</button></div></header>
       <nav className="vnav" aria-label="Vendor app"><div className="wrap">{TABS.map(([to, t]) => <Link key={to} href={to} aria-current={path === to ? 'page' : undefined}>{t}</Link>)}</div></nav>
       <main className="wrap"><Alert text={error} />{data && <Data.Provider value={{ data, busy, act }}>{children}</Data.Provider>}</main>
     </div>

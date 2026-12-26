@@ -45,7 +45,7 @@ Vendors are companies that own workers. Every order goes to the best worker of a
 Log in as a vendor to see its workers, orders and completed value, and to add workers. The admin adds new vendors, and can add workers to any vendor.
 
 The vendor app is a separate website in `vendor-app`: Home, Orders (move a job to another worker), Workers (add, edit, remove),
-Earnings and Profile. New companies can register there while demo login is on.
+Earnings, and the company name. New companies can register there while demo login is on.
 While a vendor has the app open, demo orders are for its services and go to its workers first. Orders that customers place
 themselves always go to the best worker of any vendor.
 
