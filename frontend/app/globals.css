@@ -46,3 +46,4 @@ a{color:var(--blue)}
 .hbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:10px 0}.hbar i{grid-column:1/-1;height:10px;border-radius:9px;background:var(--blue);min-width:4px}
 .danger{color:var(--red)}
 .vtop a{color:inherit}
+.vsum{display:inline-flex;width:calc(100% - 24px);vertical-align:middle;gap:2px 12px}.vendor{padding-block:4px}

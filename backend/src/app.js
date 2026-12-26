@@ -169,7 +169,7 @@ app.post('/api/jobs/:id/reject', role('worker'), async (req, res) => {
 });
 
 // ---- Vendor ----
-const TEAM = `SELECT u.id, u.name, w.online, w.rating, a.name AS area, w.area_id, v.name AS vendor,
+const TEAM = `SELECT u.id, u.name, w.online, w.rating, a.name AS area, w.area_id, w.vendor_id, v.name AS vendor,
     ARRAY(SELECT ws.service_id FROM worker_services ws WHERE ws.worker_id=u.id ORDER BY 1) AS service_ids,
     ARRAY(SELECT s.name FROM worker_services ws JOIN services s ON s.id=ws.service_id WHERE ws.worker_id=u.id ORDER BY s.id) AS skills,
     (SELECT count(*)::int FROM orders x WHERE x.worker_id=u.id AND x.status IN ('offered','assigned','started')) AS load
@@ -315,9 +315,16 @@ app.get('/api/admin', role('admin'), async (_req, res) => {
     query(`SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left, auto_gap,
       greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS auto_in FROM settings`),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
-    query(`SELECT v.id, v.name, (SELECT count(*)::int FROM workers w WHERE w.vendor_id=v.id AND NOT w.removed) AS team,
-             (SELECT count(*)::int FROM orders o JOIN workers w ON w.user_id=o.worker_id WHERE w.vendor_id=v.id AND o.status='done') AS done
-           FROM users v WHERE v.role='vendor' ORDER BY v.name`),
+    query(`SELECT v.id, v.name,
+             (SELECT count(*)::int FROM workers w WHERE w.vendor_id=v.id AND NOT w.removed) AS team,
+             count(o.id) FILTER (WHERE o.status IN ('offered','assigned','started'))::int AS active,
+             count(o.id) FILTER (WHERE o.status='done')::int AS done,
+             coalesce(sum(o.price) FILTER (WHERE o.status='done'), 0)::int AS value,
+             coalesce(sum(o.price) FILTER (WHERE o.status='done' AND
+               (o.completed_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date), 0)::int AS today,
+             round(avg(o.stars), 1) AS stars, count(o.stars)::int AS reviews
+           FROM users v LEFT JOIN workers w ON w.vendor_id=v.id LEFT JOIN orders o ON o.worker_id=w.user_id
+           WHERE v.role='vendor' GROUP BY v.id, v.name ORDER BY v.name`),
   ]);
   res.json({ orders, workers, vendors, settings: { ...settings[0] }, demo: demo(), counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
 });

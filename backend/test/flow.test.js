@@ -197,3 +197,11 @@ test('demo orders go to the vendor who has the vendor app open, and only while i
   assert.equal((await query('SELECT auto_vendor AS id FROM settings'))[0].id, user.id);
   await call(admin, '/admin/auto-orders', { on: false });
 });
+
+test('the admin sees the same totals for a vendor as the vendor does', async () => {
+  const t = (await call(await login('QuickFix Repairs'), '/vendor')).body;
+  const { vendors, workers } = (await call(admin, '/admin')).body, v = vendors.find((x) => x.name === 'QuickFix Repairs');
+  assert.ok(v.done > 0);
+  assert.deepEqual([v.team, v.active, v.done, v.value, v.today, v.stars], [t.workers.length, t.totals.active, t.totals.done, t.totals.value, t.earnings.days[6].value, t.totals.stars]);
+  assert.equal(workers.filter((w) => w.vendor_id === v.id).length, v.team);
+});

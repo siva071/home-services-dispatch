@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { useLive, when } from '../../lib/api';
+import { rupees, useLive, when } from '../../lib/api';
 import { AddWorker } from '../../lib/AddWorker';
 import { Alert, Shell, Tag } from '../../lib/Shell';
 
@@ -48,14 +48,27 @@ function Auto({ s, busy, act }) {
     </div>
   );
 }
-function Vendors({ list, busy, act }) {
+function VendorDetails({ v, workers, orders }) {
+  const team = workers.filter((w) => w.vendor_id === v.id), jobs = orders.filter((o) => o.vendor_id === v.id).slice(0, 5);
+  const services = [...new Set(team.flatMap((w) => w.skills))], areas = [...new Set(team.map((w) => w.area))];
+  return (
+    <details className="item vendor"><summary><span className="row between vsum"><span>{v.name}</span><small>{v.team} {v.team === 1 ? 'worker' : 'workers'}, {v.active} active, {v.done} completed, {rupees(v.value)}</small></span></summary>
+      <div className="nums" style={{ margin: '14px 0 20px' }}>{[['Active jobs', v.active], ['Completed', v.done], ['Earned today', rupees(v.today)], ['Earned in total', rupees(v.value)], ['Customer rating', v.reviews ? `${v.stars} (${v.reviews})` : 'None yet']].map(([t, n]) => <div key={t}><b style={{ fontSize: 28 }}>{n}</b>{t}</div>)}</div>
+      <p><b>Services:</b> {services.join(', ') || 'None yet'}<br /><b>Areas:</b> {areas.join(', ') || 'None yet'}</p>
+      <div className="two" style={{ marginTop: 18 }}>
+        <div><h3 style={{ marginBottom: 8 }}>Workers</h3>{team.map((w) => <div className="item row between" key={w.id}><span><b>{w.name}</b><br /><small>{w.skills.join(', ')}<br />{w.area}, rated {w.rating}, {w.load} in hand</small></span><span className="tag">{w.online ? 'Online' : 'Offline'}</span></div>)}{!team.length && <p className="mute">No workers yet, so this vendor gets no orders.</p>}</div>
+        <div><h3 style={{ marginBottom: 8 }}>Latest orders</h3>{jobs.map((o) => <div className="item" key={o.id}><div className="row between"><b>{o.id}, {o.service}</b><Tag status={o.status} /></div><small>{o.customer}, {o.area}, {rupees(o.price)}<br />Worker: {o.worker}</small></div>)}{!jobs.length && <p className="mute">No recent orders.</p>}</div>
+      </div></details>
+  );
+}
+function Vendors({ data, busy, act }) {
   const [name, setName] = useState('');
   const add = async (e) => { e.preventDefault(); if (await act('/admin/vendors', { name })) setName(''); };
   return (
-    <section><h2 style={{ margin: '32px 0 14px' }}>Vendors</h2>
-      {list.map((v) => <div className="item row between" key={v.id}><b>{v.name}</b><small>{v.team} {v.team === 1 ? 'worker' : 'workers'}, {v.done} completed</small></div>)}
+    <section style={{ marginBottom: 36 }}><h2>Vendors ({data.vendors.length})</h2><p className="mute" style={{ margin: '6px 0 14px' }}>Click a vendor to see its workers, orders and earnings.</p>
+      {data.vendors.map((v) => <VendorDetails key={v.id} v={v} workers={data.workers} orders={data.orders} />)}
       <form onSubmit={add} className="item"><label className="f" htmlFor="vname">Add a vendor</label>
-        <div className="row" style={{ flexWrap: 'nowrap' }}><input type="text" id="vname" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={40} placeholder="Company name" />
+        <div className="row" style={{ flexWrap: 'nowrap', maxWidth: 480 }}><input type="text" id="vname" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={40} placeholder="Company name" />
           <button className="go" disabled={busy}>Add</button></div></form></section>
   );
 }
@@ -67,6 +80,7 @@ function Admin() {
     <><Alert text={error} />
       <div className="nums">{[['Finding worker', c.offered], ['Assigned or in progress', (c.assigned || 0) + (c.started || 0)], ['Needs admin', c.unassigned], ['Completed', c.done]].map(([t, n]) => <div key={t}><b>{n || 0}</b>{t}</div>)}</div>
       <Auto s={data.settings} busy={busy} act={act} />
+      <Vendors data={data} busy={busy} act={act} />
       <div className="two">
         <div><h2 style={{ marginBottom: 14 }}>Orders</h2>{!data.orders.length && <p className="mute">Orders will appear here.</p>}
           {data.orders.map((o) => (
@@ -75,7 +89,6 @@ function Admin() {
               {o.status === 'unassigned' && <Manual o={o} workers={data.workers} busy={busy} act={act} />}
               <details><summary>Order history</summary><ul className="log">{o.events.map((e, i) => <li key={i}>{new Date(e.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {e.note}</li>)}</ul></details></div>))}</div>
         <div><Rules start={data.settings} busy={busy} act={act} />
-          <Vendors list={data.vendors} busy={busy} act={act} />
           <h2 style={{ margin: '32px 0 14px' }}>Workers</h2>{data.workers.map((w) => (
             <div className="item row between" key={w.id}><div style={{ flex: '1 1 180px' }}><b>{w.name}</b><br /><small>{w.skills.join(', ')}<br />{w.vendor && `${w.vendor}, `}{w.area}, rated {w.rating}, {w.load} in hand</small></div><button className={w.online ? 'go' : ''} disabled={busy} aria-label={`${w.name} is ${w.online ? 'online' : 'offline'}, switch`} onClick={() => act(`/admin/workers/${w.id}/online`, { online: !w.online })}>{w.online ? 'Online' : 'Offline'}</button></div>))}
           <AddWorker to="/admin/workers" vendors={data.vendors} busy={busy} act={act} /></div>
