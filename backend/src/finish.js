@@ -9,7 +9,8 @@ export async function giveWaitingOrders(q, workerIds) {
   const waiting = await q(`SELECT o.id FROM orders o
     WHERE o.status='unassigned' AND o.day >= (now() AT TIME ZONE 'Asia/Kolkata')::date
       AND EXISTS (SELECT 1 FROM worker_services ws JOIN workers w ON w.user_id=ws.worker_id AND w.online
-        WHERE ws.service_id=o.service_id AND ws.worker_id = ANY($1)
+          LEFT JOIN users ve ON ve.id=w.vendor_id
+        WHERE ws.service_id=o.service_id AND ws.worker_id = ANY($1) AND ve.vendor_online IS NOT FALSE
           AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.worker_id=w.user_id AND x.day=o.day AND x.slot=o.slot
             AND x.status IN ('offered','assigned','started')))
     ORDER BY o.id LIMIT 10 FOR UPDATE OF o`, [workerIds]);

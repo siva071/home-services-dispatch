@@ -16,7 +16,7 @@ export async function lockOrder(q, id) {
   return order;
 }
 
-// Workers who have the skill, are online, are free in that slot and were not asked
+// Workers who have the skill, are online (and so is their vendor), are free in that slot and were not asked
 // already, best score first. Distance is a straight line between area centres in km, plus a
 // DUMMY 0.4 to 2.8 km so that two people in one area are not "0 km" apart. For real use, store
 // each person's location and remove the dummy part.
@@ -34,8 +34,10 @@ const RANK = `
     JOIN worker_services ws ON ws.service_id = o.service_id
     JOIN workers w ON w.user_id = ws.worker_id AND w.online
     JOIN users u ON u.id = w.user_id
+    LEFT JOIN users ve ON ve.id = w.vendor_id
     JOIN areas wa ON wa.id = w.area_id
     WHERE o.id = $1 AND ($2::int IS NULL OR w.vendor_id = $2)
+      AND ve.vendor_online IS NOT FALSE
       AND NOT EXISTS (SELECT 1 FROM offers f
         WHERE f.order_id = o.id AND f.round = o.round AND f.worker_id = w.user_id)
       AND NOT EXISTS (SELECT 1 FROM orders x

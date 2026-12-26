@@ -13,7 +13,7 @@ function Rules({ start, busy, act }) {
   const save = async (e) => { e.preventDefault(); const { auto_left, auto_gap, auto_in, ...rest } = s; setSaved(!!(await act('/admin/settings', rest, 'PUT'))); };
   return (
     <form onSubmit={save}><h2>Assignment rules</h2>
-      <p className="mute" style={{ margin: '6px 0 14px' }}>A worker must have the skill, be online and be free at that time. These settings then decide who is asked first.</p>
+      <p className="mute" style={{ margin: '6px 0 14px' }}>A worker must have the skill, be online with an online vendor, and be free at that time. These settings then decide who is asked first.</p>
       {RULES.map(([k, t]) => <div key={k}><label className="f" htmlFor={k}>{t}</label><input type="range" id={k} min="0" max="10" value={s[k]} onChange={(e) => set(k, +e.target.value)} /></div>)}
       <label className="check"><input type="checkbox" checked={s.auto_accept} onChange={(e) => set('auto_accept', e.target.checked)} />Assign directly, without asking the worker</label>
       <label className="f" htmlFor="secs" style={{ marginTop: 10 }}>Time to respond</label>
@@ -53,14 +53,14 @@ function VendorDetails({ v, workers, orders, busy, act }) {
   const team = workers.filter((w) => w.vendor_id === v.id), jobs = orders.filter((o) => o.vendor_id === v.id).slice(0, 5);
   const services = [...new Set(team.flatMap((w) => w.skills))], areas = [...new Set(team.map((w) => w.area))];
   return (
-    <details className="item vendor"><summary><span className="row between vsum"><span>{v.name}</span><small>{v.team} {v.team === 1 ? 'worker' : 'workers'}, {v.active} active, {v.done} completed, {rupees(v.value)}</small></span></summary>
+    <details className="item vendor"><summary><span className="row between vsum"><span>{v.name}</span><small><span className={`tag ${v.online ? 'assigned' : ''}`}>{v.online ? 'Online' : 'Offline'}</span> {v.team} {v.team === 1 ? 'worker' : 'workers'}, {v.active} active, {v.done} completed, {rupees(v.value)}</small></span></summary>
       <div className="nums" style={{ margin: '14px 0 20px' }}>{[['Active jobs', v.active], ['Completed', v.done], ['Earned today', rupees(v.today)], ['Earned in total', rupees(v.value)], ['Customer rating', v.reviews ? `${v.stars} (${v.reviews})` : 'None yet']].map(([t, n]) => <div key={t}><b style={{ fontSize: 28 }}>{n}</b>{t}</div>)}</div>
       <p><b>Services:</b> {services.join(', ') || 'None yet'}<br /><b>Areas:</b> {areas.join(', ') || 'None yet'}</p>
       <div className="two" style={{ marginTop: 18 }}>
         <div><h3 style={{ marginBottom: 8 }}>Workers</h3>{team.map((w) => <div className="item row between" key={w.id}><span><b>{w.name}</b><br /><small>{w.skills.join(', ')}<br />{w.area}, rated {w.rating}, {w.load} in hand</small></span><span className="tag">{w.online ? 'Online' : 'Offline'}</span></div>)}{!team.length && <p className="mute">No workers yet, so this vendor gets no orders.</p>}</div>
         <div><h3 style={{ marginBottom: 8 }}>Latest orders</h3>{jobs.map((o) => <div className="item" key={o.id}><div className="row between"><b>{o.id}, {o.service}</b><Tag status={o.status} /></div><small>{o.customer}, {o.area}, {rupees(o.price)}<br />Worker: {o.worker}</small></div>)}{!jobs.length && <p className="mute">No recent orders.</p>}</div>
       </div>
-      <div style={{ padding: '18px 0 14px' }}>{!sure ? <button className="danger" onClick={() => setSure(true)}>Remove vendor</button>
+      <div style={{ padding: '18px 0 14px' }}>{!sure ? <div className="row"><button className={v.online ? '' : 'go'} disabled={busy} onClick={() => act(`/admin/vendors/${v.id}/online`, { online: !v.online })}>{v.online ? 'Make offline' : 'Make online'}</button><button className="danger" onClick={() => setSure(true)}>Remove vendor</button></div>
         : <><p>Remove {v.name} and its workers? {v.active ? 'Jobs that have not started are assigned to other workers automatically.' : 'It has no active jobs.'} Old orders stay in your list. This cannot be undone.</p>
           <div className="row" style={{ marginTop: 10 }}><button className="danger" disabled={busy} onClick={() => act(`/admin/vendors/${v.id}`, {}, 'DELETE')}>Yes, remove {v.name}</button><button onClick={() => setSure(false)}>Keep</button></div></>}</div></details>
   );
@@ -69,7 +69,7 @@ function Vendors({ data, busy, act }) {
   const [name, setName] = useState('');
   const add = async (e) => { e.preventDefault(); if (await act('/admin/vendors', { name })) setName(''); };
   return (
-    <section style={{ marginBottom: 36 }}><h2>Vendors ({data.vendors.length})</h2><p className="mute" style={{ margin: '6px 0 14px' }}>Click a vendor to see its workers, orders and earnings.</p>
+    <section style={{ marginBottom: 36 }}><h2>Vendors ({data.vendors.filter((v) => v.online).length} of {data.vendors.length} online)</h2><p className="mute" style={{ margin: '6px 0 14px' }}>Only online vendors get orders automatically. Click a vendor to see its workers, orders and earnings.</p>
       {data.vendors.map((v) => <VendorDetails key={v.id} v={v} workers={data.workers} orders={data.orders} busy={busy} act={act} />)}
       <form onSubmit={add} className="item"><label className="f" htmlFor="vname">Add a vendor</label>
         <div className="row" style={{ flexWrap: 'nowrap', maxWidth: 480 }}><input type="text" id="vname" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={40} placeholder="Company name" />

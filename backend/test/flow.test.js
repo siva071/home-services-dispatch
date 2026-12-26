@@ -225,3 +225,19 @@ test('removing a vendor moves its waiting jobs to other vendors, keeps started j
   assert.ok(!(await call(admin, '/admin')).body.vendors.some((x) => x.id === user.id));
   assert.equal((await call(admin, `/admin/vendors/${user.id}`, {}, 'DELETE')).status, 404);
 });
+
+test('only online vendors get orders, and going online picks up waiting ones', async () => {
+  const { token: v, user } = (await call('', '/demo-vendor', { name: 'Switch Vendor' })).body;
+  const w = (await call(v, '/vendor/workers', { name: 'Switch Plumber', areaId: cat.areas[0].id, serviceIds: [cat.services.find((s) => s.name === 'Plumbing').id] })).body.id;
+  const off = await query('UPDATE workers SET online=false WHERE online AND user_id<>$1 RETURNING user_id', [w]);
+  assert.equal((await call(v, '/vendor/online', { online: false })).status, 200);
+  assert.equal((await call(v, '/vendor')).body.online, false);
+  const { body: { id: oid } } = await book('Plumbing', 'Kalyan Nagar', 12, 2);
+  assert.equal((await order(oid)).status, 'unassigned');
+  assert.equal((await call(v, `/admin/vendors/${user.id}/online`, { online: true })).status, 403);
+  assert.equal((await call(admin, `/admin/vendors/${user.id}/online`, { online: true })).status, 200);
+  assert.equal((await order(oid)).worker, 'Switch Plumber');
+  assert.equal((await call(v, '/vendor/online', { online: false })).status, 200);
+  assert.equal((await order(oid)).worker, 'Switch Plumber');                                  // keeps the job it has
+  await query('UPDATE workers SET online=true WHERE user_id = ANY($1)', [off.map((x) => x.user_id)]);
+});

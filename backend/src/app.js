@@ -178,7 +178,7 @@ const DONE = `FROM orders o JOIN workers w ON w.user_id=o.worker_id JOIN users u
   WHERE w.vendor_id=$1 AND o.status='done'`;
 app.get('/api/vendor', role('vendor'), async (req, res) => {
   const me = [req.user.id];
-  const [orders, workers, [totals], days, byWorker, byService] = await Promise.all([
+  const [orders, workers, [totals], days, byWorker, byService, [self]] = await Promise.all([
     query(`${ORDER} WHERE w.vendor_id=$1 ORDER BY o.id DESC LIMIT 200`, me),
     query(`${TEAM} WHERE w.vendor_id=$1 AND NOT w.removed ORDER BY u.name`, me),
     query(`SELECT count(*) FILTER (WHERE o.status IN ('offered','assigned','started'))::int AS active,
@@ -191,9 +191,10 @@ app.get('/api/vendor', role('vendor'), async (req, res) => {
            LEFT JOIN (SELECT o.price, (o.completed_at AT TIME ZONE 'Asia/Kolkata')::date AS on_day ${DONE}) x ON x.on_day = d::date
            GROUP BY d ORDER BY d`, me),
     query(`SELECT u.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY u.id, u.name ORDER BY value DESC, u.name`, me),
-    query(`SELECT s.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY s.id, s.name ORDER BY value DESC, s.name`, me)]);
+    query(`SELECT s.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY s.id, s.name ORDER BY value DESC, s.name`, me),
+    query('SELECT vendor_online AS online FROM users WHERE id=$1', me)]);
   // Vendors see the area, not the customer's address or phone.
-  res.json({ name: req.user.name, demo: demo(), workers, totals, earnings: { days, byWorker, byService },
+  res.json({ name: req.user.name, online: self.online, demo: demo(), workers, totals, earnings: { days, byWorker, byService },
     orders: orders.map((o) => ({ ...o, address: null, customer_phone: null })) });
 });
 const personName = z.string().trim().min(2).max(40);
@@ -272,6 +273,22 @@ app.post('/api/vendor/orders/:id/worker', role('vendor'), async (req, res) => {
   });
   res.json({ ok: true });
 });
+// Offline vendors keep the jobs they have but get no new ones. Going online picks up waiting orders.
+const vendorOnline = (vendorId, on) => tx(async (q) => {
+  await lockAssignments(q);
+  const hit = await q(`UPDATE users SET vendor_online=$2 WHERE id=$1 AND role='vendor' AND NOT removed RETURNING id`, [vendorId, on]);
+  if (!hit.length) throw new Problem(404, 'Vendor not found');
+  if (on) await giveWaitingOrders(q, (await q('SELECT user_id FROM workers WHERE vendor_id=$1', [vendorId])).map((w) => w.user_id));
+});
+const onOff = z.object({ online: z.boolean() });
+app.post('/api/vendor/online', role('vendor'), async (req, res) => {
+  await vendorOnline(req.user.id, body(onOff, req).online);
+  res.json({ ok: true });
+});
+app.post('/api/admin/vendors/:id/online', role('admin'), async (req, res) => {
+  await vendorOnline(id(req), body(onOff, req).online);
+  res.json({ ok: true });
+});
 app.put('/api/vendor/profile', role('vendor'), async (req, res) => {
   const { name } = body(z.object({ name: personName }), req);
   await tx(async (q) => { await freeVendorName(q, name, req.user.id); await q('UPDATE users SET name=$2 WHERE id=$1', [req.user.id, name]); });
@@ -334,7 +351,7 @@ app.get('/api/admin', role('admin'), async (_req, res) => {
     query(`SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left, auto_gap,
       greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS auto_in FROM settings`),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
-    query(`SELECT v.id, v.name,
+    query(`SELECT v.id, v.name, v.vendor_online AS online,
              (SELECT count(*)::int FROM workers w WHERE w.vendor_id=v.id AND NOT w.removed) AS team,
              count(o.id) FILTER (WHERE o.status IN ('offered','assigned','started'))::int AS active,
              count(o.id) FILTER (WHERE o.status='done')::int AS done,

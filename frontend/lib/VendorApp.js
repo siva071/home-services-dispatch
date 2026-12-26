@@ -36,7 +36,7 @@ function Inside({ onLeave, children }) {
   const path = usePathname();
   return (
     <div className="vapp">
-      <header className="vtop"><div className="wrap row between"><div><b>{data?.name || 'Vendor app'}</b><br /><small><Link href="/vendor/profile">Edit company name</Link></small></div><button onClick={onLeave}>Log out</button></div></header>
+      <header className="vtop"><div className="wrap row between"><div><b>{data?.name || 'Vendor app'}</b><br /><small><Link href="/vendor/profile">Edit company name</Link></small></div><span className="row">{data && <button className={data.online ? 'go' : ''} disabled={busy} aria-label={`Your company is ${data.online ? 'online' : 'offline'}, switch`} onClick={() => act('/vendor/online', { online: !data.online })}>{data.online ? 'Online' : 'Offline'}</button>}<button onClick={onLeave}>Log out</button></span></div></header>
       <nav className="vnav" aria-label="Vendor app"><div className="wrap">{TABS.map(([to, t]) => <Link key={to} href={to} aria-current={path === to ? 'page' : undefined}>{t}</Link>)}</div></nav>
       <main className="wrap"><Alert text={error} />{data && <Data.Provider value={{ data, busy, act }}>{children}</Data.Provider>}</main>
     </div>

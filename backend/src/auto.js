@@ -26,7 +26,8 @@ async function demoOrder(q, vendor) {
 export const autoOrder = () => tx(async (q) => {
   const [due] = await q(`UPDATE settings SET auto_left = auto_left - 1,
       auto_next = now() + make_interval(secs => CASE WHEN auto_gap > 60 THEN 60 + random() * (auto_gap - 60) ELSE auto_gap END)
-    WHERE auto_left > 0 AND auto_next <= now() RETURNING CASE WHEN auto_vendor_seen > now() - interval '20 seconds' THEN auto_vendor END AS vendor`);
+    WHERE auto_left > 0 AND auto_next <= now() RETURNING CASE WHEN auto_vendor_seen > now() - interval '20 seconds'
+      AND EXISTS (SELECT 1 FROM users v WHERE v.id = auto_vendor AND v.vendor_online AND NOT v.removed) THEN auto_vendor END AS vendor`);
   if (!due) return;
   await lockAssignments(q);
   await demoOrder(q, due.vendor);
