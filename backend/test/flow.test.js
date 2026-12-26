@@ -185,15 +185,15 @@ test('vendor app: sign up, manage workers, move a job, see earnings', async () =
 test('demo orders go to the vendor who has the vendor app open, and only while it is open', async () => {
   const { token: v, user } = (await call('', '/demo-vendor', { name: 'Solo Vendor' })).body;
   await call(v, '/vendor/workers', { name: 'Solo Cleaner', areaId: cat.areas[0].id, serviceIds: [cat.services[0].id] });
-  assert.equal((await call(asha, '/vendor/auto-orders', { on: true })).status, 403);
+  assert.equal((await call(v, '/admin/auto-orders', { on: true })).status, 403);
   const had = (await call(v, '/vendor')).body.orders.length;                       // may include an older waiting order
-  assert.equal((await call(v, '/vendor/auto-orders', { on: true })).status, 200);
+  assert.equal((await call(admin, '/admin/auto-orders', { on: true })).status, 200);
   const mine = (await call(v, '/vendor')).body;
-  assert.equal(mine.auto.running, true); assert.equal(mine.orders.length, had + 1);
+  assert.equal(mine.orders.length, had + 1);
   assert.equal(mine.orders[0].worker, 'Solo Cleaner'); assert.equal(mine.orders[0].service, 'Home cleaning');
   await query(`UPDATE settings SET auto_vendor_seen = now() - interval '1 minute', auto_next = now()`);
   const seen = await query('SELECT count(*)::int AS n FROM orders'); await call(admin, '/admin');
   assert.equal((await query('SELECT count(*)::int AS n FROM orders'))[0].n, seen[0].n + 1);
   assert.equal((await query('SELECT auto_vendor AS id FROM settings'))[0].id, user.id);
-  await call(v, '/vendor/auto-orders', { on: false });
+  await call(admin, '/admin/auto-orders', { on: false });
 });
