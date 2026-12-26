@@ -1,6 +1,6 @@
 import { tx } from './db.js';
 import { schema } from './schema.js';
-import { BASE_AREA, areas, customers, services, workers } from './sample.js';
+import { BASE_AREA, areas, customers, services, vendors, workers } from './sample.js';
 
 // Creates the tables, then adds the sample data only if the database is empty.
 export async function prepareDatabase() {
@@ -17,7 +17,7 @@ export async function prepareDatabase() {
                  WHERE user_id IN (SELECT id FROM users WHERE name=$1 AND role='worker')`, [name, area]);
       }
     }
-    if (filled) return false;
+    if (filled) { await addVendors(q); return false; }
     for (const s of services) await q('INSERT INTO services (name, price) VALUES ($1,$2)', s);
     let n = 0;
     const user = async (name, role) =>
@@ -31,6 +31,16 @@ export async function prepareDatabase() {
                SELECT $1, id, $3, $3 FROM areas WHERE name = $2`, [id, area, rating]);
       await q(`INSERT INTO worker_services SELECT $1, id FROM services WHERE name = ANY($2)`, [id, skills]);
     }
+    await addVendors(q);
     return true;
   });
+}
+
+// Adds the sample vendors once, also to a demo database made before vendors existed.
+async function addVendors(q) {
+  if ((await q(`SELECT 1 FROM users WHERE role='vendor' LIMIT 1`)).length) return;
+  for (const [i, [name, team]] of vendors.entries()) {
+    const [v] = await q(`INSERT INTO users (name, phone, role) VALUES ($1,$2,'vendor') RETURNING id`, [name, `555-015${i}`]);
+    await q(`UPDATE workers SET vendor_id=$1 WHERE user_id IN (SELECT id FROM users WHERE role='worker' AND name = ANY($2))`, [v.id, team]);
+  }
 }

@@ -38,6 +38,11 @@ You need Node.js 20.12 or newer, and either Docker or your own PostgreSQL.
 To let workers accept or reject first, log in as Admin and untick "Assign directly, without asking the worker".
 If they reject or don't reply in time, the next best worker is asked. If nobody is left, the order goes to the admin.
 
+## Vendors
+
+Vendors are companies that own workers. Every order goes to the best worker of any vendor, and shows which vendor that is.
+Log in as a vendor to see its workers, orders and completed value, and to add workers. The admin adds new vendors, and can add workers to any vendor.
+
 ## Change the sample data
 
 The base area is Kalyan Nagar, Bangalore (`BASE_AREA`). Edit it, the services, prices, areas and workers in `backend/src/sample.js` before the first `npm run setup`.

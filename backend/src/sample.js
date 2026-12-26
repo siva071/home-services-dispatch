@@ -27,3 +27,9 @@ export const workers = [
   ['Prakash Shetty', 'Banaswadi', 4.5, ['Plumbing', 'AC repair', 'Pest control']],
   ['Anil Reddy', 'Kammanahalli', 4.6, ['Carpentry', 'Painting', 'Pest control']],
 ];
+// Vendor companies and the workers they own (made-up names).
+export const vendors = [
+  ['CleanNest Services', ['Lakshmi Devi', 'Sunita Naik', 'Farida Begum']],
+  ['QuickFix Repairs', ['Ravi Kumar', 'Imran Khan', 'Manoj Gowda', 'Prakash Shetty']],
+  ['HomeCraft Works', ['Joseph Mathew', 'Deepak Singh', 'Anil Reddy']],
+];

@@ -42,10 +42,11 @@ const role = (...roles) => async (req, _res, next) => {
 // ---- Demo login ----
 app.get('/api/demo-users', async (_req, res) => {
   if (!demo()) throw new Problem(404, 'Demo login is off');
-  res.json(await query(`SELECT u.id, u.name, u.role, a.name AS area,
+  res.json(await query(`SELECT u.id, u.name, u.role, a.name AS area, v.name AS vendor,
+      (SELECT count(*)::int FROM workers t WHERE t.vendor_id = u.id) AS team,
       (SELECT string_agg(s.name, ', ' ORDER BY s.id) FROM worker_services ws JOIN services s ON s.id = ws.service_id
         WHERE ws.worker_id = u.id) AS skills
-    FROM users u LEFT JOIN workers w ON w.user_id = u.id LEFT JOIN areas a ON a.id = w.area_id ORDER BY u.id`));
+    FROM users u LEFT JOIN workers w ON w.user_id = u.id LEFT JOIN areas a ON a.id = w.area_id LEFT JOIN users v ON v.id = w.vendor_id ORDER BY u.id`));
 });
 app.post('/api/demo-login', async (req, res) => {
   if (!demo()) throw new Problem(404, 'Demo login is off');
@@ -64,14 +65,15 @@ app.get('/api/catalog', async (_req, res) => {
 // ---- Customer ----
 const ORDER = `SELECT o.id, o.day, o.slot, o.price, o.status, o.stars, o.address, o.worker_id, o.created_at,
     s.name AS service, a.name AS area, c.name AS customer, c.phone AS customer_phone,
-    wu.name AS worker, wu.phone AS worker_phone, w.rating AS worker_rating,
+    wu.name AS worker, wu.phone AS worker_phone, w.rating AS worker_rating, w.vendor_id, ve.name AS vendor,
     greatest(0, ceil(extract(epoch FROM o.offer_expires_at - now())))::int AS seconds_left,
     CASE WHEN o.status IN ('assigned','started') THEN
       greatest(0, ceil(extract(epoch FROM coalesce(o.assigned_at, o.created_at) + interval '${FREE_AFTER_MINUTES} minutes' - now()) / 60))::int END AS free_in,
     (SELECT f.distance FROM offers f WHERE f.order_id=o.id AND f.worker_id=o.worker_id ORDER BY f.id DESC LIMIT 1) AS distance,
     (SELECT count(*)::int FROM offers f WHERE f.order_id=o.id AND f.round=o.round) AS asked
   FROM orders o JOIN services s ON s.id=o.service_id JOIN areas a ON a.id=o.area_id JOIN users c ON c.id=o.customer_id
-  LEFT JOIN workers w ON w.user_id=o.worker_id LEFT JOIN users wu ON wu.id=o.worker_id`;
+  LEFT JOIN workers w ON w.user_id=o.worker_id LEFT JOIN users wu ON wu.id=o.worker_id
+  LEFT JOIN users ve ON ve.id=w.vendor_id`;
 
 app.get('/api/orders', role('customer'), async (req, res) => {
   const rows = await query(`${ORDER} WHERE o.customer_id=$1 ORDER BY o.id DESC LIMIT 30`, [req.user.id]);
@@ -128,7 +130,7 @@ app.post('/api/orders/:id/rate', role('customer'), async (req, res) => {
 
 // ---- Worker ----
 app.get('/api/worker', role('worker'), async (req, res) => {
-  const [me] = await query('SELECT w.online, w.rating, a.name AS area FROM workers w JOIN areas a ON a.id=w.area_id WHERE w.user_id=$1', [req.user.id]);
+  const [me] = await query('SELECT w.online, w.rating, a.name AS area, v.name AS vendor FROM workers w JOIN areas a ON a.id=w.area_id LEFT JOIN users v ON v.id=w.vendor_id WHERE w.user_id=$1', [req.user.id]);
   const jobs = await query(`${ORDER} WHERE o.worker_id=$1 AND o.status<>'cancelled' ORDER BY o.day, o.slot, o.id LIMIT 100`, [req.user.id]);
   // Address and phone are shared only after the worker accepts.
   res.json({ ...me, demo: demo(), name: req.user.name, jobs: jobs.map((o) => (o.status === 'offered' ? { ...o, address: null, customer_phone: null } : o)) });
@@ -160,20 +162,84 @@ app.post('/api/jobs/:id/reject', role('worker'), async (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Vendor ----
+const TEAM = `SELECT u.id, u.name, w.online, w.rating, a.name AS area, v.name AS vendor,
+    ARRAY(SELECT s.name FROM worker_services ws JOIN services s ON s.id=ws.service_id WHERE ws.worker_id=u.id ORDER BY s.id) AS skills,
+    (SELECT count(*)::int FROM orders x WHERE x.worker_id=u.id AND x.status IN ('offered','assigned','started')) AS load
+  FROM workers w JOIN users u ON u.id=w.user_id JOIN areas a ON a.id=w.area_id LEFT JOIN users v ON v.id=w.vendor_id`;
+app.get('/api/vendor', role('vendor'), async (req, res) => {
+  const [orders, workers, [totals]] = await Promise.all([
+    query(`${ORDER} WHERE w.vendor_id=$1 ORDER BY o.id DESC LIMIT 100`, [req.user.id]),
+    query(`${TEAM} WHERE w.vendor_id=$1 ORDER BY u.name`, [req.user.id]),
+    query(`SELECT count(*) FILTER (WHERE o.status IN ('offered','assigned','started'))::int AS active,
+             count(*) FILTER (WHERE o.status='done')::int AS done,
+             coalesce(sum(o.price) FILTER (WHERE o.status='done'), 0)::int AS value
+           FROM orders o JOIN workers w ON w.user_id=o.worker_id WHERE w.vendor_id=$1`, [req.user.id])]);
+  // Vendors see the area, not the customer's address or phone.
+  res.json({ name: req.user.name, demo: demo(), workers, totals,
+    orders: orders.map((o) => ({ ...o, address: null, customer_phone: null })) });
+});
+const personName = z.string().trim().min(2).max(40);
+const bigId = z.int().positive().max(2147483647);
+const newWorker = z.object({ name: personName, areaId: bigId, serviceIds: z.array(bigId).min(1, 'choose at least one').max(20) });
+const addWorker = (vendorId, b) => tx(async (q) => {
+  await lockAssignments(q);
+  if (!(await q(`SELECT 1 FROM users WHERE id=$1 AND role='vendor'`, [vendorId])).length) throw new Problem(400, 'Unknown vendor');
+  const [{ n }] = await q('SELECT count(*)::int AS n FROM workers WHERE vendor_id=$1', [vendorId]);
+  if (n >= 20) throw new Problem(409, 'A vendor can have up to 20 workers');
+  if (!(await q('SELECT 1 FROM areas WHERE id=$1', [b.areaId])).length) throw new Problem(400, 'Unknown area');
+  const [u] = await q(`INSERT INTO users (name, phone, role) VALUES ($1,'555-0160','worker') RETURNING id`, [b.name]);
+  await q('INSERT INTO workers (user_id, area_id, vendor_id) VALUES ($1,$2,$3)', [u.id, b.areaId, vendorId]);
+  const skills = await q('INSERT INTO worker_services SELECT $1, id FROM services WHERE id = ANY($2) RETURNING service_id', [u.id, b.serviceIds]);
+  if (!skills.length) throw new Problem(400, 'Unknown service');
+  await giveWaitingOrders(q, [u.id]);
+  return u.id;
+});
+app.post('/api/vendor/workers', role('vendor'), async (req, res) => {
+  res.status(201).json({ id: await addWorker(req.user.id, body(newWorker, req)) });
+});
+app.post('/api/vendor/workers/:id/online', role('vendor'), async (req, res) => {
+  const { online } = body(z.object({ online: z.boolean() }), req);
+  const hit = await query('UPDATE workers SET online=$3 WHERE user_id=$1 AND vendor_id=$2 RETURNING user_id', [id(req), req.user.id, online]);
+  if (!hit.length) throw new Problem(404, 'Worker not found');
+  res.json({ ok: true });
+});
+
 // ---- Admin ----
+app.post('/api/admin/workers', role('admin'), async (req, res) => {
+  const { vendorId, ...b } = body(newWorker.extend({ vendorId: bigId }), req);
+  res.status(201).json({ id: await addWorker(vendorId, b) });
+});
+app.post('/api/admin/workers/:id/online', role('admin'), async (req, res) => {
+  const { online } = body(z.object({ online: z.boolean() }), req);
+  const hit = await query('UPDATE workers SET online=$2 WHERE user_id=$1 RETURNING user_id', [id(req), online]);
+  if (!hit.length) throw new Problem(404, 'Worker not found');
+  res.json({ ok: true });
+});
+app.post('/api/admin/vendors', role('admin'), async (req, res) => {
+  const { name } = body(z.object({ name: personName }), req);
+  const made = await tx(async (q) => {
+    await lockAssignments(q);
+    const all = await q(`SELECT lower(name) AS name FROM users WHERE role='vendor'`);
+    if (all.some((v) => v.name === name.toLowerCase())) throw new Problem(409, 'This vendor already exists');
+    if (all.length >= 20) throw new Problem(409, 'You can have up to 20 vendors');
+    return (await q(`INSERT INTO users (name, phone, role) VALUES ($1,'555-0170','vendor') RETURNING id`, [name]))[0].id;
+  });
+  res.status(201).json({ id: made });
+});
 app.get('/api/admin', role('admin'), async (_req, res) => {
-  const [orders, workers, settings, counts] = await Promise.all([
+  const [orders, workers, settings, counts, vendors] = await Promise.all([
     query(`SELECT o.*, (SELECT json_agg(json_build_object('note', e.note, 'at', e.at) ORDER BY e.id) FROM order_events e WHERE e.order_id=o.id) AS events
            FROM (${ORDER}) o ORDER BY (o.status='unassigned') DESC, o.id DESC LIMIT 100`),
-    query(`SELECT u.id, u.name, u.phone, w.online, w.rating, a.name AS area,
-             ARRAY(SELECT s.name FROM worker_services ws JOIN services s ON s.id=ws.service_id WHERE ws.worker_id=u.id ORDER BY s.id) AS skills,
-             (SELECT count(*)::int FROM orders x WHERE x.worker_id=u.id AND x.status IN ('offered','assigned','started')) AS load
-           FROM workers w JOIN users u ON u.id=w.user_id JOIN areas a ON a.id=w.area_id ORDER BY u.name`),
+    query(`${TEAM} ORDER BY u.name`),
     query(`SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left, auto_gap,
       greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS auto_in FROM settings`),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
+    query(`SELECT v.id, v.name, (SELECT count(*)::int FROM workers w WHERE w.vendor_id=v.id) AS team,
+             (SELECT count(*)::int FROM orders o JOIN workers w ON w.user_id=o.worker_id WHERE w.vendor_id=v.id AND o.status='done') AS done
+           FROM users v WHERE v.role='vendor' ORDER BY v.name`),
   ]);
-  res.json({ orders, workers, settings: { ...settings[0] }, demo: demo(), counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
+  res.json({ orders, workers, vendors, settings: { ...settings[0] }, demo: demo(), counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
 });
 const weight = z.int().min(0).max(10);
 app.put('/api/admin/settings', role('admin'), async (req, res) => {

@@ -14,7 +14,7 @@ function Live({ o, busy, act }) {
           <h2>Finding your worker</h2><p className="mute">Asking {o.worker}, {o.distance} km away{o.asked > 1 ? ` (${o.asked} asked so far)` : ''}. {o.seconds_left}s to reply.</p></>}
         {['assigned', 'started', 'done'].includes(o.status) && <><div className="face">{initials(o.worker)}</div>
           <h2>{{ assigned: `${o.worker} is assigned`, started: `${o.worker} is working`, done: 'Job completed' }[o.status]}</h2>
-          <p className="mute">Rated {o.worker_rating}{o.distance != null && `, ${o.distance} km away`}{o.worker_phone && `, phone ${o.worker_phone}`}</p></>}
+          <p className="mute">{o.vendor && `From ${o.vendor}. `}Rated {o.worker_rating}{o.distance != null && `, ${o.distance} km away`}{o.worker_phone && `, phone ${o.worker_phone}`}</p></>}
         {o.status === 'unassigned' && <><h2>We’re arranging someone for you</h2><p className="mute">Everyone nearby is busy. Our team will assign a worker.</p></>}
         {o.status === 'cancelled' && <h2>Order cancelled</h2>}
       </div>

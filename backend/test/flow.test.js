@@ -123,3 +123,35 @@ test('after 5 minutes the job is completed, the worker is free, and a waiting or
   const waiting = await order(made[3]);
   assert.equal(waiting.status, 'assigned'); assert.equal(waiting.worker, first.worker);
 });
+
+test('vendors see only their own workers and orders, and a new vendor can add a worker who gets orders', async () => {
+  const quick = await login('QuickFix Repairs');
+  const mine = (await call(quick, '/vendor')).body;
+  assert.equal(mine.workers.length, 4); assert.ok(mine.orders.length > 0);
+  assert.ok(mine.orders.every((o) => o.vendor === 'QuickFix Repairs' && o.address === null && o.customer_phone === null));
+  const lakshmi = users.find((u) => u.name === 'Lakshmi Devi').id;
+  assert.equal((await call(quick, `/vendor/workers/${lakshmi}/online`, { online: false })).status, 404);
+  assert.equal((await call(quick, '/admin/vendors', { name: 'Nope' })).status, 403);
+
+  const { body: { id: vendorId }, status } = await call(admin, '/admin/vendors', { name: 'Test Vendor' });
+  assert.equal(status, 201);
+  assert.equal((await call(admin, '/admin/vendors', { name: 'test vendor' })).status, 409);
+  const mineToo = (await call('', '/demo-login', { userId: vendorId })).body.token;
+  const paint = cat.services.find((s) => s.name === 'Painting').id;
+  assert.equal((await call(mineToo, '/vendor/workers', { name: 'New Painter', areaId: cat.areas[0].id, serviceIds: [] })).status, 400);
+  for (let i = 0; i < 4; i++) await book('Painting', 'Kalyan Nagar', 6, 3);          // 3 painters, so the 4th waits
+  assert.equal((await call(mineToo, '/vendor/workers', { name: 'New Painter', areaId: cat.areas[0].id, serviceIds: [paint] })).status, 201);
+  const now = (await call(mineToo, '/vendor')).body;
+  assert.equal(now.orders.length, 1); assert.equal(now.orders[0].worker, 'New Painter');
+});
+
+test('the admin can add a worker to a vendor and take a worker offline', async () => {
+  const vendorId = (await call(admin, '/admin')).body.vendors.find((v) => v.name === 'CleanNest Services').id;
+  const b = { name: 'New Cleaner', vendorId, areaId: cat.areas[0].id, serviceIds: [cat.services[0].id] };
+  assert.equal((await call(asha, '/admin/workers', b)).status, 403);
+  assert.equal((await call(admin, '/admin/workers', { ...b, vendorId: 1 })).status, 400);
+  const made = await call(admin, '/admin/workers', b); assert.equal(made.status, 201);
+  assert.equal((await call(admin, `/admin/workers/${made.body.id}/online`, { online: false })).status, 200);
+  const w = (await call(admin, '/admin')).body.workers.find((x) => x.name === 'New Cleaner');
+  assert.equal(w.vendor, 'CleanNest Services'); assert.equal(w.online, false);
+});

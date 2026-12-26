@@ -16,7 +16,7 @@ function Worker() {
         {o.status === 'started' && <button className="go" disabled={busy} onClick={() => act(`/jobs/${o.id}/done`)}>Mark completed</button>}</div></div>);
   return (
     <><Alert text={error} />
-      <div className="row between" style={{ marginBottom: 20 }}><div><h2>{data.name}</h2><small>{data.area}, rated {data.rating}</small></div>
+      <div className="row between" style={{ marginBottom: 20 }}><div><h2>{data.name}</h2><small>{data.vendor && `${data.vendor}, `}{data.area}, rated {data.rating}</small></div>
         <button className={data.online ? 'go' : ''} disabled={busy} onClick={() => act('/worker/online', { online: !data.online })}>{data.online ? 'Online: go offline' : 'Offline: go online'}</button></div>
       <div className="two">
         <div aria-live="polite">{fresh.map((o) => (

@@ -105,4 +105,14 @@ UPDATE offers SET distance = 0.4 + ((hashint4(order_id * 1000 + worker_id)::bigi
 
 -- When a job was given to its worker. In the demo the worker is free again a few minutes later (sample.js).
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS assigned_at timestamptz;
+
+-- Vendors are companies that own workers. A vendor is a user with the role 'vendor'.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'users'::regclass AND conname = 'users_role_check'
+             AND pg_get_constraintdef(oid) NOT LIKE '%vendor%') THEN
+    ALTER TABLE users DROP CONSTRAINT users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('customer','worker','admin','vendor'));
+  END IF;
+END $$;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS vendor_id integer REFERENCES users;
 `;

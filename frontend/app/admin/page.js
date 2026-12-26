@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useLive, when } from '../../lib/api';
+import { AddWorker } from '../../lib/AddWorker';
 import { Alert, Shell, Tag } from '../../lib/Shell';
 
 const RULES = [['w_distance', 'Close to the customer'], ['w_load', 'Fewer jobs in hand'], ['w_rating', 'Higher rating']];
@@ -47,6 +48,17 @@ function Auto({ s, busy, act }) {
     </div>
   );
 }
+function Vendors({ list, busy, act }) {
+  const [name, setName] = useState('');
+  const add = async (e) => { e.preventDefault(); if (await act('/admin/vendors', { name })) setName(''); };
+  return (
+    <section><h2 style={{ margin: '32px 0 14px' }}>Vendors</h2>
+      {list.map((v) => <div className="item row between" key={v.id}><b>{v.name}</b><small>{v.team} {v.team === 1 ? 'worker' : 'workers'}, {v.done} completed</small></div>)}
+      <form onSubmit={add} className="item"><label className="f" htmlFor="vname">Add a vendor</label>
+        <div className="row" style={{ flexWrap: 'nowrap' }}><input type="text" id="vname" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={40} placeholder="Company name" />
+          <button className="go" disabled={busy}>Add</button></div></form></section>
+  );
+}
 function Admin() {
   const { data, error, busy, act } = useLive('/admin', 1000);
   if (!data) return <Alert text={error} />;
@@ -59,12 +71,14 @@ function Admin() {
         <div><h2 style={{ marginBottom: 14 }}>Orders</h2>{!data.orders.length && <p className="mute">Orders will appear here.</p>}
           {data.orders.map((o) => (
             <div className="item" key={o.id}><div className="row between"><h3>{o.id}, {o.service}</h3><Tag status={o.status} /></div>
-              <p>{o.customer}, {o.area}<br />{when(o)}{o.worker && <><br />Worker: <b>{o.worker}</b>{o.distance != null && `, ${o.distance} km away`}{data.demo && o.free_in != null && <><br />Free again in {o.free_in} min</>}</>}</p>
+              <p>{o.customer}, {o.area}<br />{when(o)}{o.worker && <><br />{o.vendor && <>Vendor: <b>{o.vendor}</b><br /></>}Worker: <b>{o.worker}</b>{o.distance != null && `, ${o.distance} km away`}{data.demo && o.free_in != null && <><br />Free again in {o.free_in} min</>}</>}</p>
               {o.status === 'unassigned' && <Manual o={o} workers={data.workers} busy={busy} act={act} />}
               <details><summary>Order history</summary><ul className="log">{o.events.map((e, i) => <li key={i}>{new Date(e.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {e.note}</li>)}</ul></details></div>))}</div>
         <div><Rules start={data.settings} busy={busy} act={act} />
+          <Vendors list={data.vendors} busy={busy} act={act} />
           <h2 style={{ margin: '32px 0 14px' }}>Workers</h2>{data.workers.map((w) => (
-            <div className="item row between" key={w.id}><div><b>{w.name}</b><br /><small>{w.skills.join(', ')}<br />{w.area}, rated {w.rating}, {w.load} in hand</small></div><span className="tag">{w.online ? 'Online' : 'Offline'}</span></div>))}</div>
+            <div className="item row between" key={w.id}><div style={{ flex: '1 1 180px' }}><b>{w.name}</b><br /><small>{w.skills.join(', ')}<br />{w.vendor && `${w.vendor}, `}{w.area}, rated {w.rating}, {w.load} in hand</small></div><button className={w.online ? 'go' : ''} disabled={busy} aria-label={`${w.name} is ${w.online ? 'online' : 'offline'}, switch`} onClick={() => act(`/admin/workers/${w.id}/online`, { online: !w.online })}>{w.online ? 'Online' : 'Offline'}</button></div>))}
+          <AddWorker to="/admin/workers" vendors={data.vendors} busy={busy} act={act} /></div>
       </div></>
   );
 }
