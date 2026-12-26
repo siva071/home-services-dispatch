@@ -30,8 +30,9 @@ You need Node.js 20.12 or newer, and either Docker or your own PostgreSQL.
 
 ## Try the automatic assignment
 
-1. Log in as Admin and click "Start automatic orders". A sample order arrives every few seconds and gets a worker by itself.
-   They arrive while any logged-in screen is open, and stop after 20.
+1. Demo orders from the customers are on from the start. One arrives within every 5 minutes and goes to a worker who does that
+   service. Log in as Admin to watch, stop them, or make them faster. They arrive while any logged-in screen is open,
+   and stop after 100.
 2. Or log in as Asha Rao and place your own order. It gets a worker at once.
 
 To let workers accept or reject first, log in as Admin and untick "Assign directly, without asking the worker".

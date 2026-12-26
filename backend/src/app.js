@@ -162,7 +162,8 @@ app.get('/api/admin', role('admin'), async (_req, res) => {
              ARRAY(SELECT s.name FROM worker_services ws JOIN services s ON s.id=ws.service_id WHERE ws.worker_id=u.id ORDER BY s.id) AS skills,
              (SELECT count(*)::int FROM orders x WHERE x.worker_id=u.id AND x.status IN ('offered','assigned','started')) AS load
            FROM workers w JOIN users u ON u.id=w.user_id JOIN areas a ON a.id=w.area_id ORDER BY u.name`),
-    query('SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left FROM settings'),
+    query(`SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left, auto_gap,
+      greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS auto_in FROM settings`),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
   ]);
   res.json({ orders, workers, settings: settings[0], counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
@@ -176,8 +177,8 @@ app.put('/api/admin/settings', role('admin'), async (req, res) => {
 });
 app.post('/api/admin/auto-orders', role('admin'), async (req, res) => {
   if (!demo()) throw new Problem(404, 'Automatic sample orders work only in demo mode');
-  const { on } = body(z.object({ on: z.boolean() }), req);
-  await query(`UPDATE settings SET auto_left=$1, auto_last='epoch'`, [on ? AUTO_COUNT : 0]);
+  const { on, gap } = body(z.object({ on: z.boolean(), gap: z.union([z.literal(6), z.literal(300)]).default(300) }), req);
+  await query(`UPDATE settings SET auto_left=$1, auto_gap=$2, auto_next=now()`, [on ? AUTO_COUNT : 0, gap]);
   res.json({ ok: true });
 });
 app.post('/api/admin/orders/:id/retry', role('admin'), async (req, res) => {

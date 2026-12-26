@@ -9,7 +9,7 @@ function Rules({ start, busy, act }) {
   const [s, setS] = useState(start);
   const [saved, setSaved] = useState(false);
   const set = (k, v) => { setS({ ...s, [k]: v }); setSaved(false); };
-  const save = async (e) => { e.preventDefault(); const { auto_left, ...rest } = s; setSaved(!!(await act('/admin/settings', rest, 'PUT'))); };
+  const save = async (e) => { e.preventDefault(); const { auto_left, auto_gap, auto_in, ...rest } = s; setSaved(!!(await act('/admin/settings', rest, 'PUT'))); };
   return (
     <form onSubmit={save}><h2>Assignment rules</h2>
       <p className="mute" style={{ margin: '6px 0 14px' }}>A worker must have the skill, be online and be free at that time. These settings then decide who is asked first.</p>
@@ -30,17 +30,31 @@ function Manual({ o, workers, busy, act }) {
         <button disabled={busy} onClick={() => act(`/admin/orders/${o.id}/retry`)}>Ask everyone again</button></div></div>
   );
 }
+function Auto({ s, busy, act }) {
+  const [gap, setGap] = useState(s.auto_gap);
+  const on = s.auto_left > 0;
+  const wait = `${Math.floor(s.auto_in / 60)}:${String(s.auto_in % 60).padStart(2, '0')}`;
+  return (
+    <div className={`live row between ${on ? 'offered' : ''}`} style={{ textAlign: 'left', marginBottom: 28 }}>
+      <div style={{ flex: '1 1 260px' }}><h2>{on ? 'Customer orders are coming in' : 'Customer orders are stopped'}</h2>
+        <p className="mute">{on ? (s.auto_gap > 60 ? 'A demo order arrives within every 5 minutes and goes to a worker who does that service.' : 'A demo order arrives every few seconds and goes to a worker who does that service.')
+          : 'Start demo orders from your customers. Each one gets a worker by itself.'}</p></div>
+      {on ? <><div><small style={{ color: 'inherit' }}>Next order in</small><div className="clock">{wait}</div></div>
+        <button disabled={busy} onClick={() => act('/admin/auto-orders', { on: false })}>Stop</button></>
+        : <><select aria-label="How often orders arrive" value={gap} onChange={(e) => setGap(+e.target.value)} style={{ width: 'auto' }}>
+          <option value={300}>Within every 5 minutes</option><option value={6}>Every few seconds</option></select>
+          <button className="go" disabled={busy} onClick={() => act('/admin/auto-orders', { on: true, gap })}>Start orders</button></>}
+    </div>
+  );
+}
 function Admin() {
-  const { data, error, busy, act } = useLive('/admin');
+  const { data, error, busy, act } = useLive('/admin', 1000);
   if (!data) return <Alert text={error} />;
   const c = data.counts;
   return (
     <><Alert text={error} />
       <div className="nums">{[['Finding worker', c.offered], ['Assigned or in progress', (c.assigned || 0) + (c.started || 0)], ['Needs admin', c.unassigned], ['Completed', c.done]].map(([t, n]) => <div key={t}><b>{n || 0}</b>{t}</div>)}</div>
-      <div className={`live row between ${data.settings.auto_left ? 'offered' : ''}`} style={{ textAlign: 'left', marginBottom: 28 }}>
-        <div style={{ flex: '1 1 260px' }}><h2>{data.settings.auto_left ? 'Orders are coming in' : 'Automatic orders'}</h2>
-          <p className="mute" role="status">{data.settings.auto_left ? `A sample order arrives every few seconds and gets a worker by itself. ${data.settings.auto_left} more to come.` : 'Start 20 sample orders and watch each one get a worker by itself.'}</p></div>
-        <button className={data.settings.auto_left ? '' : 'go'} disabled={busy} onClick={() => act('/admin/auto-orders', { on: !data.settings.auto_left })}>{data.settings.auto_left ? 'Stop' : 'Start automatic orders'}</button></div>
+      <Auto s={data.settings} busy={busy} act={act} />
       <div className="two">
         <div><h2 style={{ marginBottom: 14 }}>Orders</h2>{!data.orders.length && <p className="mute">Orders will appear here.</p>}
           {data.orders.map((o) => (

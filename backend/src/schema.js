@@ -90,5 +90,13 @@ DO $$ BEGIN
     ALTER TABLE settings ALTER COLUMN auto_accept SET DEFAULT true;
     UPDATE settings SET auto_accept = true;
   END IF;
+  -- Later still: orders come from the customers, one within every 5 minutes, switched on from the start.
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_schema = current_schema() AND table_name = 'settings' AND column_name = 'auto_next') THEN
+    ALTER TABLE settings ADD COLUMN auto_next timestamptz NOT NULL DEFAULT now();   -- when the next one is due
+    ALTER TABLE settings ADD COLUMN auto_gap integer NOT NULL DEFAULT 300;          -- longest wait, in seconds
+    ALTER TABLE settings DROP COLUMN auto_last;
+    UPDATE settings SET auto_left = 100;
+  END IF;
 END $$;
 `;
