@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { query, tx } from './db.js';
+import { AUTO_COUNT, autoOrder } from './auto.js';
 import { Problem, assign, closeOffer, expireOffers, lockAssignments, lockOrder, note, reject } from './assign.js';
 
 export const app = express();
@@ -31,6 +32,7 @@ const role = (...roles) => async (req, _res, next) => {
   if (!user) throw new Problem(401, 'Please log in');
   if (!roles.includes(user.role)) throw new Problem(403, 'Not allowed for this account');
   req.user = user;
+  if (demo()) await autoOrder().catch((e) => console.error('Automatic order failed:', e.message));
   await expireOffers();   // also checked here because serverless hosts have no background timer
   next();
 };
@@ -160,7 +162,7 @@ app.get('/api/admin', role('admin'), async (_req, res) => {
              ARRAY(SELECT s.name FROM worker_services ws JOIN services s ON s.id=ws.service_id WHERE ws.worker_id=u.id ORDER BY s.id) AS skills,
              (SELECT count(*)::int FROM orders x WHERE x.worker_id=u.id AND x.status IN ('offered','assigned','started')) AS load
            FROM workers w JOIN users u ON u.id=w.user_id JOIN areas a ON a.id=w.area_id ORDER BY u.name`),
-    query('SELECT * FROM settings'),
+    query('SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left FROM settings'),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
   ]);
   res.json({ orders, workers, settings: settings[0], counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
@@ -170,6 +172,12 @@ app.put('/api/admin/settings', role('admin'), async (req, res) => {
   const s = body(z.object({ w_distance: weight, w_load: weight, w_rating: weight, offer_seconds: z.int().min(10).max(600), auto_accept: z.boolean() }), req);
   await query('UPDATE settings SET w_distance=$1, w_load=$2, w_rating=$3, offer_seconds=$4, auto_accept=$5',
     [s.w_distance, s.w_load, s.w_rating, s.offer_seconds, s.auto_accept]);
+  res.json({ ok: true });
+});
+app.post('/api/admin/auto-orders', role('admin'), async (req, res) => {
+  if (!demo()) throw new Problem(404, 'Automatic sample orders work only in demo mode');
+  const { on } = body(z.object({ on: z.boolean() }), req);
+  await query(`UPDATE settings SET auto_left=$1, auto_last='epoch'`, [on ? AUTO_COUNT : 0]);
   res.json({ ok: true });
 });
 app.post('/api/admin/orders/:id/retry', role('admin'), async (req, res) => {

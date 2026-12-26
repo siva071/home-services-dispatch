@@ -76,7 +76,19 @@ CREATE TABLE IF NOT EXISTS settings (
   w_load        integer NOT NULL DEFAULT 3 CHECK (w_load BETWEEN 0 AND 10),
   w_rating      integer NOT NULL DEFAULT 2 CHECK (w_rating BETWEEN 0 AND 10),
   offer_seconds integer NOT NULL DEFAULT 60 CHECK (offer_seconds BETWEEN 10 AND 600),
-  auto_accept   boolean NOT NULL DEFAULT false
+  auto_accept   boolean NOT NULL DEFAULT true
 );
 INSERT INTO settings (id) VALUES (1) ON CONFLICT DO NOTHING;
+
+-- Added later: automatic sample orders. Runs once on databases made before this change,
+-- and turns on direct assignment there.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_schema = current_schema() AND table_name = 'settings' AND column_name = 'auto_left') THEN
+    ALTER TABLE settings ADD COLUMN auto_left integer NOT NULL DEFAULT 0;   -- sample orders still to come
+    ALTER TABLE settings ADD COLUMN auto_last timestamptz NOT NULL DEFAULT 'epoch';
+    ALTER TABLE settings ALTER COLUMN auto_accept SET DEFAULT true;
+    UPDATE settings SET auto_accept = true;
+  END IF;
+END $$;
 `;

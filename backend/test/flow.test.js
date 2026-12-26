@@ -30,6 +30,8 @@ before(async () => {
   server = app.listen(0); await new Promise((r) => server.once('listening', r));
   users = (await call('', '/demo-users')).body; cat = (await call('', '/catalog')).body;
   asha = await login('Asha Rao'); admin = await login('Admin');
+  assert.equal((await call(admin, '/admin')).body.settings.auto_accept, true);
+  await query('UPDATE settings SET auto_accept=false');   // the first tests cover accept and reject
 });
 after(async () => { server.close(); await pool.end(); });
 
@@ -86,4 +88,18 @@ test('auto accept assigns at once', async () => {
   assert.equal((await call(admin, '/admin/settings', s, 'PUT')).status, 200);
   const { body: { id } } = await book('AC repair', 'Whitefield', 6);
   assert.equal((await order(id)).status, 'assigned');
+});
+
+test('automatic sample orders arrive one at a time, get a worker, and stop', async () => {
+  assert.equal((await call(asha, '/admin/auto-orders', { on: true })).status, 403);
+  await call(admin, '/admin/auto-orders', { on: true });
+  const before = (await query('SELECT count(*)::int AS n FROM orders'))[0].n;
+  await Promise.all([1, 2, 3, 4].map(() => call(admin, '/admin')));      // many screens, still one order
+  const { orders, settings } = (await call(admin, '/admin')).body;
+  assert.equal(orders.length, before + 1); assert.equal(settings.auto_left, 19);
+  const made = orders.find((o) => o.customer === 'Sample customer');
+  assert.equal(made.status, 'assigned'); assert.ok(made.worker);
+  await call(admin, '/admin/auto-orders', { on: false });
+  await query(`UPDATE settings SET auto_last='epoch'`);
+  assert.equal((await call(admin, '/admin')).body.orders.length, before + 1);
 });

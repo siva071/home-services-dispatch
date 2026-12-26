@@ -9,7 +9,7 @@ function Rules({ start, busy, act }) {
   const [s, setS] = useState(start);
   const [saved, setSaved] = useState(false);
   const set = (k, v) => { setS({ ...s, [k]: v }); setSaved(false); };
-  const save = async (e) => { e.preventDefault(); const { id, ...rest } = s; setSaved(!!(await act('/admin/settings', rest, 'PUT'))); };
+  const save = async (e) => { e.preventDefault(); const { auto_left, ...rest } = s; setSaved(!!(await act('/admin/settings', rest, 'PUT'))); };
   return (
     <form onSubmit={save}><h2>Assignment rules</h2>
       <p className="mute" style={{ margin: '6px 0 14px' }}>A worker must have the skill, be online and be free at that time. These settings then decide who is asked first.</p>
@@ -37,11 +37,15 @@ function Admin() {
   return (
     <><Alert text={error} />
       <div className="nums">{[['Finding worker', c.offered], ['Assigned or in progress', (c.assigned || 0) + (c.started || 0)], ['Needs admin', c.unassigned], ['Completed', c.done]].map(([t, n]) => <div key={t}><b>{n || 0}</b>{t}</div>)}</div>
+      <div className={`live row between ${data.settings.auto_left ? 'offered' : ''}`} style={{ textAlign: 'left', marginBottom: 28 }}>
+        <div style={{ flex: '1 1 260px' }}><h2>{data.settings.auto_left ? 'Orders are coming in' : 'Automatic orders'}</h2>
+          <p className="mute" role="status">{data.settings.auto_left ? `A sample order arrives every few seconds and gets a worker by itself. ${data.settings.auto_left} more to come.` : 'Start 20 sample orders and watch each one get a worker by itself.'}</p></div>
+        <button className={data.settings.auto_left ? '' : 'go'} disabled={busy} onClick={() => act('/admin/auto-orders', { on: !data.settings.auto_left })}>{data.settings.auto_left ? 'Stop' : 'Start automatic orders'}</button></div>
       <div className="two">
         <div><h2 style={{ marginBottom: 14 }}>Orders</h2>{!data.orders.length && <p className="mute">Orders will appear here.</p>}
           {data.orders.map((o) => (
             <div className="item" key={o.id}><div className="row between"><h3>{o.id}, {o.service}</h3><Tag status={o.status} /></div>
-              <p>{o.customer}, {o.area}<br />{when(o)}{o.worker && <><br />Worker: <b>{o.worker}</b></>}</p>
+              <p>{o.customer}, {o.area}<br />{when(o)}{o.worker && <><br />Worker: <b>{o.worker}</b>{o.distance != null && `, ${o.distance} km away`}</>}</p>
               {o.status === 'unassigned' && <Manual o={o} workers={data.workers} busy={busy} act={act} />}
               <details><summary>Order history</summary><ul className="log">{o.events.map((e, i) => <li key={i}>{new Date(e.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {e.note}</li>)}</ul></details></div>))}</div>
         <div><Rules start={data.settings} busy={busy} act={act} />
