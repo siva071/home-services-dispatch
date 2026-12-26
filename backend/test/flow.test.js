@@ -1,0 +1,89 @@
+// Needs an EMPTY test database: TEST_DATABASE_URL=postgres://... npm test
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+process.env.JWT_SECRET = 'test-only-secret-test-only-secret-00';
+process.env.DEMO_LOGIN = 'true';
+if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to an empty test database');
+const { pool, query } = await import('../src/db.js');
+const { prepareDatabase } = await import('../src/seed.js');
+const { expireOffers } = await import('../src/assign.js');
+const { app } = await import('../src/app.js');
+
+let server, users, cat, asha, admin;
+const call = async (token, path, data, method = data === undefined ? 'GET' : 'POST') => {
+  const r = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
+    method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: data === undefined ? undefined : JSON.stringify(data) });
+  return { status: r.status, body: await r.json() };
+};
+const login = async (name) => (await call('', '/demo-login', { userId: users.find((u) => u.name === name).id })).body.token;
+const day = (n) => new Date(Date.now() + n * 864e5 + 5.5 * 36e5).toISOString().slice(0, 10);
+const book = async (service, area, n, slot = 0, token = asha) => call(token, '/orders', {
+  serviceId: cat.services.find((s) => s.name === service).id, areaId: cat.areas.find((a) => a.name === area).id,
+  address: '12 Test Street', day: day(n), slot });
+const order = async (id) => (await call(admin, '/admin')).body.orders.find((o) => o.id === id);
+
+before(async () => {
+  assert.equal(await prepareDatabase(), true, 'the test database must be empty');
+  server = app.listen(0); await new Promise((r) => server.once('listening', r));
+  users = (await call('', '/demo-users')).body; cat = (await call('', '/catalog')).body;
+  asha = await login('Asha Rao'); admin = await login('Admin');
+});
+after(async () => { server.close(); await pool.end(); });
+
+test('nearest worker is asked, a rejection moves to the next, then the job is finished and rated', async () => {
+  const { body: { id } } = await book('Plumbing', 'Indiranagar', 2);
+  assert.equal((await order(id)).worker, 'Ravi Kumar');
+  const ravi = await login('Ravi Kumar');
+  assert.equal((await call(ravi, '/worker')).body.jobs[0].address, null);
+  assert.equal((await call(ravi, `/jobs/${id}/reject`, {})).status, 200);
+  const next = (await order(id)).worker; assert.notEqual(next, 'Ravi Kumar');
+  assert.equal((await call(ravi, `/jobs/${id}/accept`, {})).status, 409);
+  const t = await login(next);
+  for (const step of ['accept', 'start', 'done']) assert.equal((await call(t, `/jobs/${id}/${step}`, {})).status, 200);
+  assert.equal((await call(asha, `/orders/${id}/rate`, { stars: 5 })).status, 200);
+  assert.equal((await call(asha, `/orders/${id}/rate`, { stars: 1 })).status, 409);
+});
+
+test('no reply in time moves on, and the last one goes to the admin', async () => {
+  const { body: { id } } = await book('Painting', 'Hebbal', 3);
+  const seen = new Set();
+  for (let i = 0; i < 3; i++) {
+    seen.add((await order(id)).worker);
+    await query(`UPDATE orders SET offer_expires_at = now() - interval '1 second' WHERE id=$1`, [id]);
+    await expireOffers();
+  }
+  assert.equal(seen.size, 3);
+  assert.equal((await order(id)).status, 'unassigned');
+  assert.equal((await call(admin, `/admin/orders/${id}/retry`, {})).status, 200);
+  assert.equal((await order(id)).status, 'offered');
+  assert.equal((await call(asha, `/orders/${id}/cancel`, {})).status, 200);
+});
+
+test('ten orders at once never double-book a worker', async () => {
+  const made = await Promise.all(Array.from({ length: 10 }, () => book('Home cleaning', 'Koramangala', 4)));
+  assert.ok(made.every((m) => m.status === 201));
+  const got = await Promise.all(made.map((m) => order(m.body.id)));
+  const busy = got.filter((o) => o.status === 'offered').map((o) => o.worker);
+  assert.equal(busy.length, 3); assert.equal(new Set(busy).size, 3);
+  const open = got.find((o) => o.status === 'unassigned');
+  const lakshmi = users.find((u) => u.name === 'Lakshmi Devi').id;
+  assert.equal((await call(admin, `/admin/orders/${open.id}/assign`, { workerId: lakshmi })).status, 409);
+});
+
+test('accounts cannot use each other\'s screens or orders', async () => {
+  const { body: { id } } = await book('Electrical', 'Hebbal', 5);
+  assert.equal((await call(asha, '/admin')).status, 403);
+  assert.equal((await call('bad', '/orders')).status, 401);
+  assert.equal((await call(await login('Vikram Shah'), `/orders/${id}/cancel`, {})).status, 404);
+  assert.equal((await book('Electrical', 'Hebbal', -1)).status, 400);
+});
+
+test('auto accept assigns at once', async () => {
+  const s = { w_distance: 5, w_load: 3, w_rating: 2, offer_seconds: 60, auto_accept: true };
+  assert.equal((await call(admin, '/admin/settings', s, 'PUT')).status, 200);
+  const { body: { id } } = await book('AC repair', 'Whitefield', 6);
+  assert.equal((await order(id)).status, 'assigned');
+});

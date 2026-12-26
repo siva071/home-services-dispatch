@@ -1,0 +1,96 @@
+import { tx, query } from './db.js';
+
+export class Problem extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+export const note = (q, orderId, text) =>
+  q('INSERT INTO order_events (order_id, note) VALUES ($1,$2)', [orderId, text]);
+
+// Only one assignment runs at a time, so two orders can never pick the same worker at once.
+export const lockAssignments = (q) => q('SELECT pg_advisory_xact_lock(4101)');
+
+export async function lockOrder(q, id) {
+  const [order] = await q('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [id]);
+  if (!order) throw new Problem(404, 'Order not found');
+  return order;
+}
+
+// Workers who have the skill, are online, are free in that slot and were not asked
+// already, best score first. Distance is a straight line in km.
+const RANK = `
+  WITH c AS (
+    SELECT w.user_id AS id, u.name, w.rating,
+      2 * 6371 * asin(least(1, sqrt(
+        power(sin(radians(wa.lat - oa.lat) / 2), 2) +
+        cos(radians(oa.lat)) * cos(radians(wa.lat)) * power(sin(radians(wa.lng - oa.lng) / 2), 2)
+      ))) AS km,
+      (SELECT count(*)::int FROM orders x
+        WHERE x.worker_id = w.user_id AND x.status IN ('offered','assigned','started')) AS load
+    FROM orders o
+    JOIN areas oa ON oa.id = o.area_id
+    JOIN worker_services ws ON ws.service_id = o.service_id
+    JOIN workers w ON w.user_id = ws.worker_id AND w.online
+    JOIN users u ON u.id = w.user_id
+    JOIN areas wa ON wa.id = w.area_id
+    WHERE o.id = $1
+      AND NOT EXISTS (SELECT 1 FROM offers f
+        WHERE f.order_id = o.id AND f.round = o.round AND f.worker_id = w.user_id)
+      AND NOT EXISTS (SELECT 1 FROM orders x
+        WHERE x.worker_id = w.user_id AND x.day = o.day AND x.slot = o.slot
+          AND x.status IN ('offered','assigned','started'))
+  )
+  SELECT c.id, c.name, c.km, c.load, round(100 * (
+      s.w_distance * greatest(0, 1 - c.km / 20) +
+      s.w_load     * greatest(0, 1 - c.load / 4.0) +
+      s.w_rating   * greatest(0, (c.rating - 3) / 2)
+    ) / greatest(1, s.w_distance + s.w_load + s.w_rating))::int AS score
+  FROM c, settings s
+  ORDER BY score DESC, km, id LIMIT 1`;
+
+// Picks the best worker for an order. Call inside a transaction after lockAssignments().
+export async function assign(q, orderId) {
+  const [best] = await q(RANK, [orderId]);
+  if (!best) {
+    await q(`UPDATE orders SET status='unassigned', worker_id=NULL, offer_expires_at=NULL WHERE id=$1`, [orderId]);
+    await note(q, orderId, 'No free worker left. Sent to admin.');
+    return;
+  }
+  const [set] = await q('SELECT offer_seconds, auto_accept FROM settings');
+  await q(`UPDATE orders SET status=$3, worker_id=$2,
+             offer_expires_at = CASE WHEN $3 = 'offered' THEN now() + make_interval(secs => $4) END
+           WHERE id=$1`,
+    [orderId, best.id, set.auto_accept ? 'assigned' : 'offered', set.offer_seconds]);
+  await q(`INSERT INTO offers (order_id, worker_id, round, score, distance, result)
+           SELECT id, $2, round, $3, $4, $5 FROM orders WHERE id = $1`,
+    [orderId, best.id, best.score, best.km, set.auto_accept ? 'accepted' : 'pending']);
+  await note(q, orderId, set.auto_accept ? `Assigned to ${best.name}` : `Offered to ${best.name}`);
+}
+
+export const closeOffer = (q, orderId, result) =>
+  q(`UPDATE offers SET result=$2 WHERE order_id=$1 AND result='pending'`, [orderId, result]);
+
+export const reject = (orderId, workerId) => tx(async (q) => {
+  await lockAssignments(q);
+  const o = await lockOrder(q, orderId);
+  if (o.worker_id !== workerId || o.status !== 'offered') throw new Problem(409, 'This request is no longer yours');
+  await closeOffer(q, orderId, 'rejected');
+  await note(q, orderId, 'Worker rejected');
+  await assign(q, orderId);
+});
+
+// Moves every request that ran out of time to the next worker.
+export async function expireOffers() {
+  const late = await query(`SELECT id FROM orders WHERE status='offered' AND offer_expires_at <= now()`);
+  for (const { id } of late) {
+    await tx(async (q) => {
+      await lockAssignments(q);
+      const [still] = await q(
+        `SELECT id FROM orders WHERE id=$1 AND status='offered' AND offer_expires_at <= now() FOR UPDATE`, [id]);
+      if (!still) return;
+      await closeOffer(q, id, 'expired');
+      await note(q, id, 'Worker did not respond in time');
+      await assign(q, id);
+    });
+  }
+}
