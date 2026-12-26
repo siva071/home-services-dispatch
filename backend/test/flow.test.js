@@ -205,3 +205,23 @@ test('the admin sees the same totals for a vendor as the vendor does', async () 
   assert.deepEqual([v.team, v.active, v.done, v.value, v.today, v.stars], [t.workers.length, t.totals.active, t.totals.done, t.totals.value, t.earnings.days[6].value, t.totals.stars]);
   assert.equal(workers.filter((w) => w.vendor_id === v.id).length, v.team);
 });
+
+test('removing a vendor moves its waiting jobs to other vendors, keeps started jobs, and ends its login', async () => {
+  const { token: v, user } = (await call('', '/demo-vendor', { name: 'Leaving Vendor' })).body;
+  const w = (await call(v, '/vendor/workers', { name: 'Leaving Plumber', areaId: cat.areas[0].id, serviceIds: [cat.services.find((s) => s.name === 'Plumbing').id] })).body.id;
+  const off = await query('UPDATE workers SET online=false WHERE online AND user_id<>$1 RETURNING user_id', [w]);
+  const a = (await book('Plumbing', 'Kalyan Nagar', 11, 0)).body.id, b = (await book('Plumbing', 'Kalyan Nagar', 11, 1)).body.id;
+  assert.equal((await order(a)).vendor, 'Leaving Vendor');
+  await query('UPDATE workers SET online=true WHERE user_id = ANY($1)', [off.map((x) => x.user_id)]);
+  const wt = (await call('', '/demo-login', { userId: w })).body.token;
+  assert.equal((await call(wt, `/jobs/${b}/start`, {})).status, 200);
+  assert.equal((await call(v, `/admin/vendors/${user.id}`, {}, 'DELETE')).status, 403);
+  const gone = await call(admin, `/admin/vendors/${user.id}`, {}, 'DELETE');
+  assert.equal(gone.status, 200); assert.equal(gone.body.moved, 1);
+  const moved = await order(a);
+  assert.equal(moved.status, 'assigned'); assert.notEqual(moved.vendor, 'Leaving Vendor');
+  assert.equal((await order(b)).worker, 'Leaving Plumber');
+  assert.equal((await call(v, '/vendor')).status, 401);
+  assert.ok(!(await call(admin, '/admin')).body.vendors.some((x) => x.id === user.id));
+  assert.equal((await call(admin, `/admin/vendors/${user.id}`, {}, 'DELETE')).status, 404);
+});

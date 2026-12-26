@@ -124,4 +124,7 @@ ALTER TABLE workers ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT fa
 -- The vendor who has the vendor app open right now. Demo orders go to them (see auto.js).
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS auto_vendor integer;
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS auto_vendor_seen timestamptz;
+
+-- Vendors the admin removed. The row stays so that old orders still show who did them.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
 `;
