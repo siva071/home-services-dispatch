@@ -115,4 +115,9 @@ DO $$ BEGIN
   END IF;
 END $$;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS vendor_id integer REFERENCES users;
+
+-- Vendor app: when a job was finished (for earnings), and workers a vendor removed (kept for old orders).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS completed_at timestamptz;
+UPDATE orders SET completed_at = coalesce(assigned_at, created_at) WHERE status = 'done' AND completed_at IS NULL;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
 `;

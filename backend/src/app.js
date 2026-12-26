@@ -43,10 +43,11 @@ const role = (...roles) => async (req, _res, next) => {
 app.get('/api/demo-users', async (_req, res) => {
   if (!demo()) throw new Problem(404, 'Demo login is off');
   res.json(await query(`SELECT u.id, u.name, u.role, a.name AS area, v.name AS vendor,
-      (SELECT count(*)::int FROM workers t WHERE t.vendor_id = u.id) AS team,
+      (SELECT count(*)::int FROM workers t WHERE t.vendor_id = u.id AND NOT t.removed) AS team,
       (SELECT string_agg(s.name, ', ' ORDER BY s.id) FROM worker_services ws JOIN services s ON s.id = ws.service_id
         WHERE ws.worker_id = u.id) AS skills
-    FROM users u LEFT JOIN workers w ON w.user_id = u.id LEFT JOIN areas a ON a.id = w.area_id LEFT JOIN users v ON v.id = w.vendor_id ORDER BY u.id`));
+    FROM users u LEFT JOIN workers w ON w.user_id = u.id LEFT JOIN areas a ON a.id = w.area_id LEFT JOIN users v ON v.id = w.vendor_id
+    WHERE w.removed IS NOT TRUE ORDER BY u.id`));
 });
 app.post('/api/demo-login', async (req, res) => {
   if (!demo()) throw new Problem(404, 'Demo login is off');
@@ -137,7 +138,7 @@ app.get('/api/worker', role('worker'), async (req, res) => {
 });
 app.post('/api/worker/online', role('worker'), async (req, res) => {
   const { online } = body(z.object({ online: z.boolean() }), req);
-  await query('UPDATE workers SET online=$2 WHERE user_id=$1', [req.user.id, online]);
+  await query('UPDATE workers SET online=$2 WHERE user_id=$1 AND NOT removed', [req.user.id, online]);
   res.json({ ok: true });
 });
 const move = (from, to, text) => async (req, res) => {
@@ -147,7 +148,8 @@ const move = (from, to, text) => async (req, res) => {
     if (o.worker_id !== req.user.id || o.status !== from) throw new Problem(409, 'This job has changed. Refresh and try again.');
     if (from === 'offered' && o.offer_expires_at <= new Date()) throw new Problem(409, 'Time ran out for this request');
     await q(`UPDATE orders SET status=$2, offer_expires_at=NULL,
-      assigned_at = CASE WHEN $2 = 'assigned' THEN now() ELSE assigned_at END WHERE id=$1`, [o.id, to]);
+      assigned_at = CASE WHEN $2 = 'assigned' THEN now() ELSE assigned_at END,
+      completed_at = CASE WHEN $2 = 'done' THEN now() END WHERE id=$1`, [o.id, to]);
     if (to === 'assigned') await closeOffer(q, o.id, 'accepted');
     await note(q, o.id, `${req.user.name} ${text}`);
     if (to === 'done') await giveWaitingOrders(q, [req.user.id]);
@@ -163,29 +165,50 @@ app.post('/api/jobs/:id/reject', role('worker'), async (req, res) => {
 });
 
 // ---- Vendor ----
-const TEAM = `SELECT u.id, u.name, w.online, w.rating, a.name AS area, v.name AS vendor,
+const TEAM = `SELECT u.id, u.name, w.online, w.rating, a.name AS area, w.area_id, v.name AS vendor,
+    ARRAY(SELECT ws.service_id FROM worker_services ws WHERE ws.worker_id=u.id ORDER BY 1) AS service_ids,
     ARRAY(SELECT s.name FROM worker_services ws JOIN services s ON s.id=ws.service_id WHERE ws.worker_id=u.id ORDER BY s.id) AS skills,
     (SELECT count(*)::int FROM orders x WHERE x.worker_id=u.id AND x.status IN ('offered','assigned','started')) AS load
   FROM workers w JOIN users u ON u.id=w.user_id JOIN areas a ON a.id=w.area_id LEFT JOIN users v ON v.id=w.vendor_id`;
+const DONE = `FROM orders o JOIN workers w ON w.user_id=o.worker_id JOIN users u ON u.id=o.worker_id JOIN services s ON s.id=o.service_id
+  WHERE w.vendor_id=$1 AND o.status='done'`;
 app.get('/api/vendor', role('vendor'), async (req, res) => {
-  const [orders, workers, [totals]] = await Promise.all([
-    query(`${ORDER} WHERE w.vendor_id=$1 ORDER BY o.id DESC LIMIT 100`, [req.user.id]),
-    query(`${TEAM} WHERE w.vendor_id=$1 ORDER BY u.name`, [req.user.id]),
+  const me = [req.user.id];
+  const [orders, workers, [totals], days, byWorker, byService] = await Promise.all([
+    query(`${ORDER} WHERE w.vendor_id=$1 ORDER BY o.id DESC LIMIT 200`, me),
+    query(`${TEAM} WHERE w.vendor_id=$1 AND NOT w.removed ORDER BY u.name`, me),
     query(`SELECT count(*) FILTER (WHERE o.status IN ('offered','assigned','started'))::int AS active,
              count(*) FILTER (WHERE o.status='done')::int AS done,
-             coalesce(sum(o.price) FILTER (WHERE o.status='done'), 0)::int AS value
-           FROM orders o JOIN workers w ON w.user_id=o.worker_id WHERE w.vendor_id=$1`, [req.user.id])]);
+             coalesce(sum(o.price) FILTER (WHERE o.status='done'), 0)::int AS value,
+             round(avg(o.stars), 1) AS stars, count(o.stars)::int AS reviews
+           FROM orders o JOIN workers w ON w.user_id=o.worker_id WHERE w.vendor_id=$1`, me),
+    query(`SELECT d::date AS day, coalesce(sum(x.price), 0)::int AS value, count(x.price)::int AS jobs
+           FROM generate_series((now() AT TIME ZONE 'Asia/Kolkata')::date - 6, (now() AT TIME ZONE 'Asia/Kolkata')::date, interval '1 day') d
+           LEFT JOIN (SELECT o.price, (o.completed_at AT TIME ZONE 'Asia/Kolkata')::date AS on_day ${DONE}) x ON x.on_day = d::date
+           GROUP BY d ORDER BY d`, me),
+    query(`SELECT u.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY u.id, u.name ORDER BY value DESC, u.name`, me),
+    query(`SELECT s.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY s.id, s.name ORDER BY value DESC, s.name`, me)]);
   // Vendors see the area, not the customer's address or phone.
-  res.json({ name: req.user.name, demo: demo(), workers, totals,
+  res.json({ name: req.user.name, demo: demo(), workers, totals, earnings: { days, byWorker, byService },
     orders: orders.map((o) => ({ ...o, address: null, customer_phone: null })) });
 });
 const personName = z.string().trim().min(2).max(40);
 const bigId = z.int().positive().max(2147483647);
+async function freeVendorName(q, name, except = 0) {
+  await lockAssignments(q);
+  const all = await q(`SELECT id, lower(name) AS name FROM users WHERE role='vendor' AND id<>$1`, [except]);
+  if (all.some((v) => v.name === name.toLowerCase())) throw new Problem(409, 'This vendor already exists');
+  return all.length;
+}
+const addVendor = (name) => tx(async (q) => {
+  if ((await freeVendorName(q, name)) >= 20) throw new Problem(409, 'You can have up to 20 vendors');
+  return (await q(`INSERT INTO users (name, phone, role) VALUES ($1,'555-0170','vendor') RETURNING id`, [name]))[0].id;
+});
 const newWorker = z.object({ name: personName, areaId: bigId, serviceIds: z.array(bigId).min(1, 'choose at least one').max(20) });
 const addWorker = (vendorId, b) => tx(async (q) => {
   await lockAssignments(q);
   if (!(await q(`SELECT 1 FROM users WHERE id=$1 AND role='vendor'`, [vendorId])).length) throw new Problem(400, 'Unknown vendor');
-  const [{ n }] = await q('SELECT count(*)::int AS n FROM workers WHERE vendor_id=$1', [vendorId]);
+  const [{ n }] = await q('SELECT count(*)::int AS n FROM workers WHERE vendor_id=$1 AND NOT removed', [vendorId]);
   if (n >= 20) throw new Problem(409, 'A vendor can have up to 20 workers');
   if (!(await q('SELECT 1 FROM areas WHERE id=$1', [b.areaId])).length) throw new Problem(400, 'Unknown area');
   const [u] = await q(`INSERT INTO users (name, phone, role) VALUES ($1,'555-0160','worker') RETURNING id`, [b.name]);
@@ -198,9 +221,68 @@ const addWorker = (vendorId, b) => tx(async (q) => {
 app.post('/api/vendor/workers', role('vendor'), async (req, res) => {
   res.status(201).json({ id: await addWorker(req.user.id, body(newWorker, req)) });
 });
+// Changing or removing a worker is refused while they have active jobs, so no job is left without a person.
+const ownIdleWorker = async (q, req) => {
+  await lockAssignments(q);
+  const [w] = await q('SELECT user_id FROM workers WHERE user_id=$1 AND vendor_id=$2 AND NOT removed FOR UPDATE', [id(req), req.user.id]);
+  if (!w) throw new Problem(404, 'Worker not found');
+  if ((await q(`SELECT 1 FROM orders WHERE worker_id=$1 AND status IN ('offered','assigned','started') LIMIT 1`, [w.user_id])).length)
+    throw new Problem(409, 'This worker has active jobs. Wait until they finish, or give the jobs to someone else.');
+  return w.user_id;
+};
+app.put('/api/vendor/workers/:id', role('vendor'), async (req, res) => {
+  const b = body(newWorker, req);
+  await tx(async (q) => {
+    const worker = await ownIdleWorker(q, req);
+    if (!(await q('SELECT 1 FROM areas WHERE id=$1', [b.areaId])).length) throw new Problem(400, 'Unknown area');
+    await q('UPDATE users SET name=$2 WHERE id=$1', [worker, b.name]);
+    await q('UPDATE workers SET area_id=$2 WHERE user_id=$1', [worker, b.areaId]);
+    await q('DELETE FROM worker_services WHERE worker_id=$1', [worker]);
+    const skills = await q('INSERT INTO worker_services SELECT $1, id FROM services WHERE id = ANY($2) RETURNING service_id', [worker, b.serviceIds]);
+    if (!skills.length) throw new Problem(400, 'Unknown service');
+    await giveWaitingOrders(q, [worker]);
+  });
+  res.json({ ok: true });
+});
+app.delete('/api/vendor/workers/:id', role('vendor'), async (req, res) => {
+  await tx(async (q) => q('UPDATE workers SET removed=true, online=false WHERE user_id=$1', [await ownIdleWorker(q, req)]));
+  res.json({ ok: true });
+});
+// A vendor can move a job that has not started to another of its own workers.
+app.post('/api/vendor/orders/:id/worker', role('vendor'), async (req, res) => {
+  const { workerId } = body(z.object({ workerId: bigId }), req);
+  await tx(async (q) => {
+    await lockAssignments(q);
+    const o = await lockOrder(q, id(req));
+    const team = await q('SELECT user_id FROM workers WHERE vendor_id=$1', [req.user.id]);
+    if (!team.some((w) => w.user_id === o.worker_id)) throw new Problem(404, 'Order not found');
+    if (!['offered', 'assigned'].includes(o.status)) throw new Problem(409, 'Only a job that has not started can be moved');
+    if (workerId === o.worker_id) throw new Problem(409, 'This worker already has the job');
+    const [w] = await q(`SELECT u.name FROM workers w JOIN users u ON u.id=w.user_id JOIN worker_services ws ON ws.worker_id=w.user_id
+      WHERE w.user_id=$1 AND w.vendor_id=$2 AND w.online AND NOT w.removed AND ws.service_id=$3`, [workerId, req.user.id, o.service_id]);
+    if (!w) throw new Problem(400, 'Choose an online worker of yours who does this service');
+    await closeOffer(q, o.id, 'cancelled');
+    await q(`UPDATE orders SET status='assigned', worker_id=$2, offer_expires_at=NULL, assigned_at=now() WHERE id=$1`, [o.id, workerId]);
+    await note(q, o.id, `${req.user.name} moved the job to ${w.name}`);
+    await giveWaitingOrders(q, [o.worker_id]);
+  });
+  res.json({ ok: true });
+});
+app.put('/api/vendor/profile', role('vendor'), async (req, res) => {
+  const { name } = body(z.object({ name: personName }), req);
+  await tx(async (q) => { await freeVendorName(q, name, req.user.id); await q('UPDATE users SET name=$2 WHERE id=$1', [req.user.id, name]); });
+  res.json({ ok: true });
+});
+// Demo sign-up: makes a vendor and logs them in.
+app.post('/api/demo-vendor', async (req, res) => {
+  if (!demo()) throw new Problem(404, 'Demo login is off');
+  const { name } = body(z.object({ name: personName }), req);
+  const vendor = await addVendor(name);
+  res.status(201).json({ user: { id: vendor, name, role: 'vendor' }, token: jwt.sign({ id: vendor }, secret(), { expiresIn: '12h' }) });
+});
 app.post('/api/vendor/workers/:id/online', role('vendor'), async (req, res) => {
   const { online } = body(z.object({ online: z.boolean() }), req);
-  const hit = await query('UPDATE workers SET online=$3 WHERE user_id=$1 AND vendor_id=$2 RETURNING user_id', [id(req), req.user.id, online]);
+  const hit = await query('UPDATE workers SET online=$3 WHERE user_id=$1 AND vendor_id=$2 AND NOT removed RETURNING user_id', [id(req), req.user.id, online]);
   if (!hit.length) throw new Problem(404, 'Worker not found');
   res.json({ ok: true });
 });
@@ -212,30 +294,24 @@ app.post('/api/admin/workers', role('admin'), async (req, res) => {
 });
 app.post('/api/admin/workers/:id/online', role('admin'), async (req, res) => {
   const { online } = body(z.object({ online: z.boolean() }), req);
-  const hit = await query('UPDATE workers SET online=$2 WHERE user_id=$1 RETURNING user_id', [id(req), online]);
+  const hit = await query('UPDATE workers SET online=$2 WHERE user_id=$1 AND NOT removed RETURNING user_id', [id(req), online]);
   if (!hit.length) throw new Problem(404, 'Worker not found');
   res.json({ ok: true });
 });
 app.post('/api/admin/vendors', role('admin'), async (req, res) => {
   const { name } = body(z.object({ name: personName }), req);
-  const made = await tx(async (q) => {
-    await lockAssignments(q);
-    const all = await q(`SELECT lower(name) AS name FROM users WHERE role='vendor'`);
-    if (all.some((v) => v.name === name.toLowerCase())) throw new Problem(409, 'This vendor already exists');
-    if (all.length >= 20) throw new Problem(409, 'You can have up to 20 vendors');
-    return (await q(`INSERT INTO users (name, phone, role) VALUES ($1,'555-0170','vendor') RETURNING id`, [name]))[0].id;
-  });
+  const made = await addVendor(name);
   res.status(201).json({ id: made });
 });
 app.get('/api/admin', role('admin'), async (_req, res) => {
   const [orders, workers, settings, counts, vendors] = await Promise.all([
     query(`SELECT o.*, (SELECT json_agg(json_build_object('note', e.note, 'at', e.at) ORDER BY e.id) FROM order_events e WHERE e.order_id=o.id) AS events
            FROM (${ORDER}) o ORDER BY (o.status='unassigned') DESC, o.id DESC LIMIT 100`),
-    query(`${TEAM} ORDER BY u.name`),
+    query(`${TEAM} WHERE NOT w.removed ORDER BY u.name`),
     query(`SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left, auto_gap,
       greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS auto_in FROM settings`),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
-    query(`SELECT v.id, v.name, (SELECT count(*)::int FROM workers w WHERE w.vendor_id=v.id) AS team,
+    query(`SELECT v.id, v.name, (SELECT count(*)::int FROM workers w WHERE w.vendor_id=v.id AND NOT w.removed) AS team,
              (SELECT count(*)::int FROM orders o JOIN workers w ON w.user_id=o.worker_id WHERE w.vendor_id=v.id AND o.status='done') AS done
            FROM users v WHERE v.role='vendor' ORDER BY v.name`),
   ]);
@@ -271,7 +347,7 @@ app.post('/api/admin/orders/:id/assign', role('admin'), async (req, res) => {
     await lockAssignments(q);
     const o = await lockOrder(q, id(req));
     if (o.status !== 'unassigned') throw new Problem(409, 'This order already has a worker');
-    const [w] = await q(`SELECT u.name FROM worker_services ws JOIN users u ON u.id=ws.worker_id
+    const [w] = await q(`SELECT u.name FROM worker_services ws JOIN users u ON u.id=ws.worker_id JOIN workers k ON k.user_id=u.id AND NOT k.removed
       WHERE ws.worker_id=$1 AND ws.service_id=$2`, [workerId, o.service_id]);
     if (!w) throw new Problem(400, 'This worker does not do that service');
     await q(`UPDATE orders SET status='assigned', worker_id=$2, assigned_at=now() WHERE id=$1`, [o.id, workerId]);

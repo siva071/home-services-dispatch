@@ -1,28 +1,22 @@
 'use client';
-import { rupees, useLive, when } from '../../lib/api';
-import { AddWorker } from '../../lib/AddWorker';
-import { Alert, Shell, Tag } from '../../lib/Shell';
+import Link from 'next/link';
+import { rupees } from '../../lib/api';
+import { useVendor } from '../../lib/VendorApp';
+import { VendorOrder } from '../../lib/VendorOrder';
 
-function Vendor() {
-  const { data, error, busy, act } = useLive('/vendor');
-  if (!data) return <Alert text={error} />;
-  const t = data.totals;
+export default function Home() {
+  const { data } = useVendor();
+  const today = data.earnings.days.at(-1), t = data.totals;
+  const active = data.orders.filter((o) => ['offered', 'assigned', 'started'].includes(o.status));
+  const free = data.workers.filter((w) => w.online && !w.load);
   return (
-    <><Alert text={error} />
-      <div className="nums">{[['Workers', data.workers.length], ['Active jobs', t.active], ['Completed', t.done], ['Value of completed jobs', rupees(t.value)]].map(([k, n]) => <div key={k}><b>{n}</b>{k}</div>)}</div>
+    <><div className="nums">{[['Active jobs', t.active], ['Completed today', today.jobs], ['Earned today', rupees(today.value)], ['Customer rating', t.reviews ? t.stars : 'None yet']].map(([k, n]) => <div key={k}><b>{n}</b>{k}</div>)}</div>
       <div className="two">
-        <div><h2 style={{ marginBottom: 14 }}>Orders for our workers</h2>
-          {!data.orders.length && <p className="mute">Orders appear here when one of your workers gets a job.</p>}
-          {data.orders.map((o) => (
-            <div className="item" key={o.id}><div className="row between"><h3>{o.id}, {o.service}</h3><Tag status={o.status} /></div>
-              <p>{o.customer}, {o.area}<br />{when(o)}, {rupees(o.price)}<br />Worker: <b>{o.worker}</b>{data.demo && o.free_in != null && <><br />Free again in {o.free_in} min</>}</p></div>))}</div>
-        <div><h2 style={{ marginBottom: 14 }}>Our workers</h2>
-          {!data.workers.length && <p className="mute">Add your first worker below to start getting orders.</p>}
-          {data.workers.map((w) => (
-            <div className="item row between" key={w.id}><div style={{ flex: '1 1 180px' }}><b>{w.name}</b><br /><small>{w.skills.join(', ')}<br />{w.area}, rated {w.rating}, {w.load} in hand</small></div>
-              <button className={w.online ? 'go' : ''} disabled={busy} aria-label={`${w.name} is ${w.online ? 'online' : 'offline'}, switch`} onClick={() => act(`/vendor/workers/${w.id}/online`, { online: !w.online })}>{w.online ? 'Online' : 'Offline'}</button></div>))}
-          <AddWorker to="/vendor/workers" busy={busy} act={act} /></div>
+        <section><h2 style={{ marginBottom: 14 }}>Active jobs</h2>{active.map((o) => <VendorOrder key={o.id} o={o} />)}
+          {!active.length && <div className="live"><h2>{data.workers.length ? 'Waiting for new orders' : 'Add your first worker'}</h2><p className="mute">{data.workers.length ? 'New jobs appear here by themselves.' : <Link href="/vendor/workers">Go to Workers</Link>}</p></div>}</section>
+        <section><h2 style={{ marginBottom: 14 }}>Free now ({free.length} of {data.workers.length})</h2>
+          {free.map((w) => <div className="item" key={w.id}><b>{w.name}</b><br /><small>{w.skills.join(', ')}, {w.area}</small></div>)}
+          {!free.length && <p className="mute">Nobody is free at the moment.</p>}</section>
       </div></>
   );
 }
-export default function Page() { return <Shell role="vendor"><Vendor /></Shell>; }

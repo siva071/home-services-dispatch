@@ -25,7 +25,7 @@ export async function finishJobs() {
   if (!(await query(`SELECT 1 FROM orders WHERE ${DUE} LIMIT 1`)).length) return;
   await tx(async (q) => {
     await lockAssignments(q);
-    const done = await q(`UPDATE orders SET status='done' WHERE ${DUE} RETURNING id, worker_id`);
+    const done = await q(`UPDATE orders SET status='done', completed_at=now() WHERE ${DUE} RETURNING id, worker_id`);
     for (const o of done) await note(q, o.id, `Completed automatically after ${FREE_AFTER_MINUTES} minutes. The worker is free again.`);
     if (done.length) await giveWaitingOrders(q, done.map((o) => o.worker_id));
   });

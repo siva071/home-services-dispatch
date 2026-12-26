@@ -23,7 +23,7 @@ export default function Login() {
       <main className="wrap"><Alert text={error} />
         <div className="two">
           <div><h2>Customer</h2><div className="stack">{list('customer')}</div>
-            <h2 style={{ marginTop: 32 }}>Vendor</h2><div className="stack">{list('vendor')}</div>
+            <h2 style={{ marginTop: 32 }}>Vendor</h2><div className="stack">{list('vendor')}<a href="/vendor">Open the vendor app or register a company</a></div>
             <h2 style={{ marginTop: 32 }}>Admin</h2><div className="stack">{list('admin')}</div></div>
           <div><h2>Worker</h2><div className="stack">{list('worker')}</div></div>
         </div>

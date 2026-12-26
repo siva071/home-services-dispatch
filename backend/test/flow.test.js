@@ -155,3 +155,29 @@ test('the admin can add a worker to a vendor and take a worker offline', async (
   const w = (await call(admin, '/admin')).body.workers.find((x) => x.name === 'New Cleaner');
   assert.equal(w.vendor, 'CleanNest Services'); assert.equal(w.online, false);
 });
+
+test('vendor app: sign up, manage workers, move a job, see earnings', async () => {
+  const up = await call('', '/demo-vendor', { name: 'Moving Vendor' }); assert.equal(up.status, 201);
+  const v = up.body.token, plumb = cat.services.find((s) => s.name === 'Plumbing').id, area = cat.areas[0].id;
+  assert.equal((await call('', '/demo-vendor', { name: 'moving vendor' })).status, 409);
+  const add = async (name) => (await call(v, '/vendor/workers', { name, areaId: area, serviceIds: [plumb] })).body.id;
+  const a = await add('Plumber A'), b = await add('Plumber B');
+  await query('UPDATE workers SET online = (user_id = $1)', [a]);
+  const { body: { id: oid } } = await book('Plumbing', 'Kalyan Nagar', 9, 1);
+  await query('UPDATE workers SET online = NOT removed');
+  assert.equal((await order(oid)).worker, 'Plumber A');
+  assert.equal((await call(v, `/vendor/workers/${a}`, {}, 'DELETE')).status, 409);                       // busy
+  const quick = await login('QuickFix Repairs'), ravi = users.find((u) => u.name === 'Ravi Kumar').id;
+  assert.equal((await call(quick, `/vendor/orders/${oid}/worker`, { workerId: ravi })).status, 404);     // not theirs
+  assert.equal((await call(v, `/vendor/orders/${oid}/worker`, { workerId: ravi })).status, 400);         // not their worker
+  assert.equal((await call(v, `/vendor/orders/${oid}/worker`, { workerId: b })).status, 200);
+  assert.equal((await order(oid)).worker, 'Plumber B');
+  assert.equal((await call(v, `/vendor/workers/${a}`, { name: 'Plumber Z', areaId: area, serviceIds: [plumb] }, 'PUT')).status, 200);
+  assert.equal((await call(quick, `/vendor/workers/${a}`, {}, 'DELETE')).status, 404);
+  assert.equal((await call(v, `/vendor/workers/${a}`, {}, 'DELETE')).status, 200);
+  await query(`UPDATE orders SET assigned_at = now() - interval '6 minutes' WHERE id=$1`, [oid]);
+  const { workers, totals, earnings } = (await call(v, '/vendor')).body;
+  assert.deepEqual(workers.map((w) => w.name), ['Plumber B']);
+  assert.equal(totals.value, 299); assert.equal(earnings.days.length, 7); assert.equal(earnings.days[6].value, 299);
+  assert.deepEqual(earnings.byWorker, [{ name: 'Plumber B', jobs: 1, value: 299 }]);
+});
