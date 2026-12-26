@@ -1,4 +1,5 @@
 import { tx } from './db.js';
+import { BASE_AREA } from './sample.js';
 import { assign, lockAssignments, note } from './assign.js';
 
 export const AUTO_COUNT = 100;     // demo orders per start, so a forgotten tab cannot fill the database
@@ -10,8 +11,8 @@ async function demoOrder(q) {
       (now() AT TIME ZONE 'Asia/Kolkata')::date + 1 + floor(random() * 6)::int, floor(random() * 4)::int, s.price
     FROM (SELECT id FROM users WHERE role='customer' AND name <> 'Sample customer' ORDER BY random() LIMIT 1) c,
          (SELECT id, price FROM services ORDER BY random() LIMIT 1) s,
-         (SELECT id FROM areas ORDER BY random() LIMIT 1) a
-    RETURNING id`);
+         (SELECT id FROM areas WHERE name=$1) a
+    RETURNING id`, [BASE_AREA]);
   if (!o) return;
   await note(q, o.id, 'Automatic demo order received');
   await assign(q, o.id);

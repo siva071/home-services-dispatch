@@ -40,7 +40,7 @@ If they reject or don't reply in time, the next best worker is asked. If nobody 
 
 ## Change the sample data
 
-Edit services, prices, areas and workers in `backend/src/sample.js` before the first `npm run setup`.
+The base area is Kalyan Nagar, Bangalore (`BASE_AREA`). Edit it, the services, prices, areas and workers in `backend/src/sample.js` before the first `npm run setup`.
 
 ## Deploy on Vercel
 

@@ -37,7 +37,7 @@ before(async () => {
 after(async () => { server.close(); await pool.end(); });
 
 test('nearest worker is asked, a rejection moves to the next, then the job is finished and rated', async () => {
-  const { body: { id } } = await book('Plumbing', 'Indiranagar', 2);
+  const { body: { id } } = await book('Plumbing', 'Kammanahalli', 2);
   assert.equal((await order(id)).worker, 'Ravi Kumar');
   const km = (await order(id)).distance; assert.ok(km >= 0.4 && km <= 2.8);   // same area, dummy distance
   const ravi = await login('Ravi Kumar');
@@ -101,6 +101,7 @@ test('customer orders arrive one at a time within 5 minutes, go to a related wor
   assert.equal(orders.length, before + 1); assert.equal(settings.auto_left, 99);
   assert.ok(settings.auto_in > 50 && settings.auto_in <= 300);
   const made = orders.find((o) => o.address === 'Sample address');
+  assert.equal(made.area, 'Kalyan Nagar'); assert.equal(cat.areas[0].name, 'Kalyan Nagar');
   assert.ok(['Asha Rao', 'Vikram Shah'].includes(made.customer)); assert.equal(made.status, 'assigned');
   assert.ok(workers.find((w) => w.name === made.worker).skills.includes(made.service));
   await query('UPDATE settings SET auto_next=now()');

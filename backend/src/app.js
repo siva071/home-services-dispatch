@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { query, tx } from './db.js';
+import { BASE_AREA } from './sample.js';
 import { AUTO_COUNT, autoOrder } from './auto.js';
 import { Problem, assign, closeOffer, expireOffers, lockAssignments, lockOrder, note, reject } from './assign.js';
 
@@ -55,7 +56,7 @@ app.post('/api/demo-login', async (req, res) => {
 
 app.get('/api/catalog', async (_req, res) => {
   const [services, areas] = await Promise.all([
-    query('SELECT * FROM services ORDER BY id'), query('SELECT id, name FROM areas ORDER BY name')]);
+    query('SELECT * FROM services ORDER BY id'), query('SELECT id, name FROM areas ORDER BY name <> $1, name', [BASE_AREA])]);
   res.json({ services, areas });
 });
 
