@@ -60,5 +60,7 @@ Requests that ran out of time move on whenever someone has the app open.
 
 ## Before real customers use it
 
+Distances include a dummy 0.4 to 2.8 km (see `backend/src/assign.js`). Replace it with real locations.
+
 The login is for demos only: anyone can enter as anyone, including the admin. Add a real login
 (for example phone OTP), then set `DEMO_LOGIN=false`. Payments and SMS or push alerts are not included.

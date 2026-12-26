@@ -17,14 +17,16 @@ export async function lockOrder(q, id) {
 }
 
 // Workers who have the skill, are online, are free in that slot and were not asked
-// already, best score first. Distance is a straight line in km.
+// already, best score first. Distance is a straight line between area centres in km, plus a
+// DUMMY 0.4 to 2.8 km so that two people in one area are not "0 km" apart. For real use, store
+// each person's location and remove the dummy part.
 const RANK = `
   WITH c AS (
     SELECT w.user_id AS id, u.name, w.rating,
       2 * 6371 * asin(least(1, sqrt(
         power(sin(radians(wa.lat - oa.lat) / 2), 2) +
         cos(radians(oa.lat)) * cos(radians(wa.lat)) * power(sin(radians(wa.lng - oa.lng) / 2), 2)
-      ))) AS km,
+      ))) + 0.4 + ((hashint4(o.id * 1000 + w.user_id)::bigint & 1023) % 25) / 10.0 AS km,
       (SELECT count(*)::int FROM orders x
         WHERE x.worker_id = w.user_id AND x.status IN ('offered','assigned','started')) AS load
     FROM orders o

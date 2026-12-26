@@ -39,6 +39,7 @@ after(async () => { server.close(); await pool.end(); });
 test('nearest worker is asked, a rejection moves to the next, then the job is finished and rated', async () => {
   const { body: { id } } = await book('Plumbing', 'Indiranagar', 2);
   assert.equal((await order(id)).worker, 'Ravi Kumar');
+  const km = (await order(id)).distance; assert.ok(km >= 0.4 && km <= 2.8);   // same area, dummy distance
   const ravi = await login('Ravi Kumar');
   assert.equal((await call(ravi, '/worker')).body.jobs[0].address, null);
   assert.equal((await call(ravi, `/jobs/${id}/reject`, {})).status, 200);

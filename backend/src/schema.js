@@ -99,4 +99,7 @@ DO $$ BEGIN
     UPDATE settings SET auto_left = 100;
   END IF;
 END $$;
+
+-- Demo orders saved as "0 km" get a dummy distance too (see assign.js). Later runs find nothing to change.
+UPDATE offers SET distance = 0.4 + ((hashint4(order_id * 1000 + worker_id)::bigint & 1023) % 25) / 10.0 WHERE distance < 0.4;
 `;
