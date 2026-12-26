@@ -3,6 +3,7 @@
 A customer places an order, and the app assigns the best worker automatically.
 
 - `frontend`: Next.js and React
+- `vendor-app`: the separate vendor website, also Next.js
 - `backend`: Node.js and Express
 - Database: PostgreSQL (tables are in `backend/src/schema.js`)
 
@@ -43,8 +44,13 @@ If they reject or don't reply in time, the next best worker is asked. If nobody 
 Vendors are companies that own workers. Every order goes to the best worker of any vendor, and shows which vendor that is.
 Log in as a vendor to see its workers, orders and completed value, and to add workers. The admin adds new vendors, and can add workers to any vendor.
 
-The vendor app has its own address, `/vendor`: Home, Orders (move a job to another worker), Workers (add, edit, remove),
+The vendor app is a separate website in `vendor-app`: Home, Orders (move a job to another worker), Workers (add, edit, remove),
 Earnings and Profile. New companies can register there while demo login is on.
+
+It has no database of its own: it uses the main app's API, so both show the same data.
+- On your computer: `cd vendor-app`, `npm install`, `npm run dev`, then open http://localhost:3001
+- On Vercel: import this repository again as a second project with **Root Directory** `vendor-app`. If your main app has
+  another address than home-services-dispatch.vercel.app, set `API_URL` to it.
 
 ## Change the sample data
 
