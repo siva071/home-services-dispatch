@@ -1,3 +1,4 @@
+export const schema = `
 CREATE TABLE IF NOT EXISTS users (
   id    serial PRIMARY KEY,
   name  text NOT NULL,
@@ -78,3 +79,4 @@ CREATE TABLE IF NOT EXISTS settings (
   auto_accept   boolean NOT NULL DEFAULT false
 );
 INSERT INTO settings (id) VALUES (1) ON CONFLICT DO NOTHING;
+`;

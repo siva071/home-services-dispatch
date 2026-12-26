@@ -4,7 +4,7 @@ A customer places an order, and the app assigns the best worker automatically.
 
 - `frontend`: Next.js and React
 - `backend`: Node.js and Express
-- Database: PostgreSQL (tables are in `backend/db/schema.sql`)
+- Database: PostgreSQL (tables are in `backend/src/schema.js`)
 
 ## Run it
 
@@ -42,15 +42,14 @@ Edit services, prices, areas and workers in `backend/src/sample.js` before the f
 
 ## Deploy on Vercel
 
-Make two Vercel projects from this repository:
+One Vercel project runs both parts: Next.js serves the website and passes `/api` to the Express app.
 
-| Project | Root directory | Environment variables |
-| --- | --- | --- |
-| API | `backend` | `DATABASE_URL`, `JWT_SECRET` (random, 32+ characters), `DEMO_LOGIN` |
-| Website | `frontend` | `API_URL` (the address of the API project) |
+1. Import this repository in Vercel and set **Root Directory** to `frontend`.
+2. Add the environment variables `JWT_SECRET` (random, 32+ characters) and `DEMO_LOGIN` (`true`).
+3. In the project's Storage tab, add a PostgreSQL database such as Neon. This sets `DATABASE_URL`.
+   Pick the Singapore region, which is where the app runs.
+4. Redeploy. Tables and sample data are created on the first visit.
 
-Connect a PostgreSQL database, such as Neon from the Vercel Marketplace, to the API project. The
-Singapore region is closest to the functions. Tables and sample data are created on the first visit.
 Requests that ran out of time move on whenever someone has the app open.
 
 ## Tests

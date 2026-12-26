@@ -1,4 +1,4 @@
-// Entry point for Vercel. On your own computer, src/server.js is used instead.
+// Used on Vercel, through frontend/pages/api/[...path].js. On your own computer, src/server.js is used instead.
 import express from 'express';
 import { app } from './src/app.js';
 import { prepareDatabase } from './src/seed.js';

@@ -1,10 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { tx } from './db.js';
+import { schema } from './schema.js';
 import { areas, customers, services, workers } from './sample.js';
 
 // Creates the tables, then adds the sample data only if the database is empty.
 export async function prepareDatabase() {
-  const schema = await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8');
   return tx(async (q) => {
     await q('SELECT pg_advisory_xact_lock(4102)');   // two servers starting together take turns
     await q(schema);
