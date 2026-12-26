@@ -1,7 +1,8 @@
 import { query, tx } from './db.js';
+import { FREE_AFTER_MINUTES } from './sample.js';
 import { assign, lockAssignments, note } from './assign.js';
 
-const DUE = `status IN ('assigned','started') AND coalesce(assigned_at, created_at) <= now() - interval '1 hour'`;
+const DUE = `status IN ('assigned','started') AND coalesce(assigned_at, created_at) <= now() - interval '${FREE_AFTER_MINUTES} minutes'`;
 
 // Gives waiting orders to workers who have just become free, oldest first.
 export async function giveWaitingOrders(q, workerIds) {
@@ -19,13 +20,13 @@ export async function giveWaitingOrders(q, workerIds) {
   }
 }
 
-// Demo rule: a job is completed 1 hour after it was assigned, and its worker is free again.
+// Demo rule: a job is completed FREE_AFTER_MINUTES after it was assigned, and its worker is free again.
 export async function finishJobs() {
   if (!(await query(`SELECT 1 FROM orders WHERE ${DUE} LIMIT 1`)).length) return;
   await tx(async (q) => {
     await lockAssignments(q);
     const done = await q(`UPDATE orders SET status='done' WHERE ${DUE} RETURNING id, worker_id`);
-    for (const o of done) await note(q, o.id, 'Completed automatically after 1 hour. The worker is free again.');
+    for (const o of done) await note(q, o.id, `Completed automatically after ${FREE_AFTER_MINUTES} minutes. The worker is free again.`);
     if (done.length) await giveWaitingOrders(q, done.map((o) => o.worker_id));
   });
 }

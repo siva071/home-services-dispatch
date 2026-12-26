@@ -110,15 +110,15 @@ test('customer orders arrive one at a time within 5 minutes, go to a related wor
   assert.equal((await call(admin, '/admin')).body.orders.length, before + 2);
 });
 
-test('after 1 hour the job is completed, the worker is free, and a waiting order gets that worker', async () => {
+test('after 5 minutes the job is completed, the worker is free, and a waiting order gets that worker', async () => {
   const made = [];
   for (let i = 0; i < 4; i++) made.push((await book('Home cleaning', 'Kalyan Nagar', 7)).body.id);   // 3 cleaners, 4 orders
   assert.deepEqual((await Promise.all(made.map(order))).map((o) => o.status), ['assigned', 'assigned', 'assigned', 'unassigned']);
   const first = await order(made[0]);
-  assert.equal(first.free_in, 60);
-  await query(`UPDATE orders SET assigned_at = now() - interval '59 minutes' WHERE id=$1`, [made[0]]);
+  assert.equal(first.free_in, 5);
+  await query(`UPDATE orders SET assigned_at = now() - interval '4 minutes' WHERE id=$1`, [made[0]]);
   assert.equal((await order(made[0])).status, 'assigned');
-  await query(`UPDATE orders SET assigned_at = now() - interval '61 minutes' WHERE id=$1`, [made[0]]);
+  await query(`UPDATE orders SET assigned_at = now() - interval '6 minutes' WHERE id=$1`, [made[0]]);
   assert.equal((await order(made[0])).status, 'done');
   const waiting = await order(made[3]);
   assert.equal(waiting.status, 'assigned'); assert.equal(waiting.worker, first.worker);

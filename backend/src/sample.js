@@ -1,4 +1,6 @@
 // Sample data. Replace the services, prices, areas and workers with your own.
+// Demo rule: a worker is free again this many minutes after getting a job.
+export const FREE_AFTER_MINUTES = 5;
 export const services = [
   ['Home cleaning', 499], ['Deep cleaning', 2499], ['Plumbing', 299], ['Electrical', 249],
   ['Carpentry', 349], ['AC repair', 599], ['Pest control', 899], ['Painting', 1999],

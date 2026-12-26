@@ -58,10 +58,10 @@ Requests that ran out of time move on whenever someone has the app open.
 
 `TEST_DATABASE_URL=postgres://... npm test` in `backend`, pointing at an empty test database.
 
-## The 1 hour rule (demo)
+## The 5 minute rule (demo)
 
-A job is completed by itself 1 hour after it was assigned. The worker is then free, and orders waiting for a worker are
-assigned first. This runs only with `DEMO_LOGIN=true` (see `backend/src/finish.js`).
+A job is completed by itself 5 minutes after it was assigned. The worker is then free, and orders waiting for a worker are
+assigned first. This runs only with `DEMO_LOGIN=true` (change `FREE_AFTER_MINUTES` in `backend/src/sample.js`).
 
 ## Before real customers use it
 

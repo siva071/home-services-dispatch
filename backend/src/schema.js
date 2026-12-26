@@ -103,6 +103,6 @@ END $$;
 -- Demo orders saved as "0 km" get a dummy distance too (see assign.js). Later runs find nothing to change.
 UPDATE offers SET distance = 0.4 + ((hashint4(order_id * 1000 + worker_id)::bigint & 1023) % 25) / 10.0 WHERE distance < 0.4;
 
--- When a job was given to its worker. In the demo the worker is free again 1 hour later.
+-- When a job was given to its worker. In the demo the worker is free again a few minutes later (sample.js).
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS assigned_at timestamptz;
 `;

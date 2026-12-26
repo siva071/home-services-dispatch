@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { query, tx } from './db.js';
 import { finishJobs, giveWaitingOrders } from './finish.js';
-import { BASE_AREA } from './sample.js';
+import { BASE_AREA, FREE_AFTER_MINUTES } from './sample.js';
 import { AUTO_COUNT, autoOrder } from './auto.js';
 import { Problem, assign, closeOffer, expireOffers, lockAssignments, lockOrder, note, reject } from './assign.js';
 
@@ -67,7 +67,7 @@ const ORDER = `SELECT o.id, o.day, o.slot, o.price, o.status, o.stars, o.address
     wu.name AS worker, wu.phone AS worker_phone, w.rating AS worker_rating,
     greatest(0, ceil(extract(epoch FROM o.offer_expires_at - now())))::int AS seconds_left,
     CASE WHEN o.status IN ('assigned','started') THEN
-      greatest(0, ceil(extract(epoch FROM coalesce(o.assigned_at, o.created_at) + interval '1 hour' - now()) / 60))::int END AS free_in,
+      greatest(0, ceil(extract(epoch FROM coalesce(o.assigned_at, o.created_at) + interval '${FREE_AFTER_MINUTES} minutes' - now()) / 60))::int END AS free_in,
     (SELECT f.distance FROM offers f WHERE f.order_id=o.id AND f.worker_id=o.worker_id ORDER BY f.id DESC LIMIT 1) AS distance,
     (SELECT count(*)::int FROM offers f WHERE f.order_id=o.id AND f.round=o.round) AS asked
   FROM orders o JOIN services s ON s.id=o.service_id JOIN areas a ON a.id=o.area_id JOIN users c ON c.id=o.customer_id
