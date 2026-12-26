@@ -5,17 +5,20 @@ import { assign, lockAssignments, note } from './assign.js';
 export const AUTO_COUNT = 100;     // demo orders per start, so a forgotten tab cannot fill the database
 
 // Places one random order for one of the customers and assigns it, the same way a real order is assigned.
-async function demoOrder(q) {
+// If a vendor has the vendor app open, the order is for a service of theirs and goes to their workers first.
+async function demoOrder(q, vendor) {
   const [o] = await q(`INSERT INTO orders (customer_id, service_id, area_id, address, day, slot, price)
     SELECT c.id, s.id, a.id, 'Sample address',
       (now() AT TIME ZONE 'Asia/Kolkata')::date + 1 + floor(random() * 6)::int, floor(random() * 4)::int, s.price
     FROM (SELECT id FROM users WHERE role='customer' AND name <> 'Sample customer' ORDER BY random() LIMIT 1) c,
-         (SELECT id, price FROM services ORDER BY random() LIMIT 1) s,
+         (SELECT id, price FROM services
+          ORDER BY EXISTS (SELECT 1 FROM worker_services ws JOIN workers w ON w.user_id=ws.worker_id
+            WHERE ws.service_id=services.id AND w.vendor_id=$2 AND w.online) DESC, random() LIMIT 1) s,
          (SELECT id FROM areas WHERE name=$1) a
-    RETURNING id`, [BASE_AREA]);
+    RETURNING id`, [BASE_AREA, vendor]);
   if (!o) return;
   await note(q, o.id, 'Automatic demo order received');
-  await assign(q, o.id);
+  await assign(q, o.id, vendor);
 }
 
 // Called often. Places an order only when automatic orders are on and the next one is due.
@@ -23,8 +26,8 @@ async function demoOrder(q) {
 export const autoOrder = () => tx(async (q) => {
   const [due] = await q(`UPDATE settings SET auto_left = auto_left - 1,
       auto_next = now() + make_interval(secs => CASE WHEN auto_gap > 60 THEN 60 + random() * (auto_gap - 60) ELSE auto_gap END)
-    WHERE auto_left > 0 AND auto_next <= now() RETURNING id`);
+    WHERE auto_left > 0 AND auto_next <= now() RETURNING CASE WHEN auto_vendor_seen > now() - interval '20 seconds' THEN auto_vendor END AS vendor`);
   if (!due) return;
   await lockAssignments(q);
-  await demoOrder(q);
+  await demoOrder(q, due.vendor);
 });

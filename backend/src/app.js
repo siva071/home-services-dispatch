@@ -34,6 +34,10 @@ const role = (...roles) => async (req, _res, next) => {
   if (!user) throw new Problem(401, 'Please log in');
   if (!roles.includes(user.role)) throw new Problem(403, 'Not allowed for this account');
   req.user = user;
+  if (demo() && user.role === 'vendor') {
+    await query(`UPDATE settings SET auto_vendor=$1, auto_vendor_seen=now()
+      WHERE auto_vendor IS DISTINCT FROM $1 OR auto_vendor_seen IS NULL OR auto_vendor_seen < now() - interval '5 seconds'`, [user.id]);
+  }
   if (demo()) await finishJobs().then(autoOrder).catch((e) => console.error('Demo step failed:', e.message));
   await expireOffers();   // also checked here because serverless hosts have no background timer
   next();
@@ -174,7 +178,7 @@ const DONE = `FROM orders o JOIN workers w ON w.user_id=o.worker_id JOIN users u
   WHERE w.vendor_id=$1 AND o.status='done'`;
 app.get('/api/vendor', role('vendor'), async (req, res) => {
   const me = [req.user.id];
-  const [orders, workers, [totals], days, byWorker, byService] = await Promise.all([
+  const [orders, workers, [totals], days, byWorker, byService, [auto]] = await Promise.all([
     query(`${ORDER} WHERE w.vendor_id=$1 ORDER BY o.id DESC LIMIT 200`, me),
     query(`${TEAM} WHERE w.vendor_id=$1 AND NOT w.removed ORDER BY u.name`, me),
     query(`SELECT count(*) FILTER (WHERE o.status IN ('offered','assigned','started'))::int AS active,
@@ -187,9 +191,10 @@ app.get('/api/vendor', role('vendor'), async (req, res) => {
            LEFT JOIN (SELECT o.price, (o.completed_at AT TIME ZONE 'Asia/Kolkata')::date AS on_day ${DONE}) x ON x.on_day = d::date
            GROUP BY d ORDER BY d`, me),
     query(`SELECT u.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY u.id, u.name ORDER BY value DESC, u.name`, me),
-    query(`SELECT s.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY s.id, s.name ORDER BY value DESC, s.name`, me)]);
+    query(`SELECT s.name, count(*)::int AS jobs, sum(o.price)::int AS value ${DONE} GROUP BY s.id, s.name ORDER BY value DESC, s.name`, me),
+    query(`SELECT auto_left > 0 AS running, auto_gap AS gap, greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS wait FROM settings`)]);
   // Vendors see the area, not the customer's address or phone.
-  res.json({ name: req.user.name, demo: demo(), workers, totals, earnings: { days, byWorker, byService },
+  res.json({ name: req.user.name, demo: demo(), auto, workers, totals, earnings: { days, byWorker, byService },
     orders: orders.map((o) => ({ ...o, address: null, customer_phone: null })) });
 });
 const personName = z.string().trim().min(2).max(40);
@@ -324,7 +329,7 @@ app.put('/api/admin/settings', role('admin'), async (req, res) => {
     [s.w_distance, s.w_load, s.w_rating, s.offer_seconds, s.auto_accept]);
   res.json({ ok: true });
 });
-app.post('/api/admin/auto-orders', role('admin'), async (req, res) => {
+app.post(['/api/admin/auto-orders', '/api/vendor/auto-orders'], role('admin', 'vendor'), async (req, res) => {
   if (!demo()) throw new Problem(404, 'Automatic sample orders work only in demo mode');
   const { on, gap } = body(z.object({ on: z.boolean(), gap: z.union([z.literal(6), z.literal(300)]).default(300) }), req);
   await query(`UPDATE settings SET auto_left=$1, auto_gap=$2, auto_next=now()`, [on ? AUTO_COUNT : 0, gap]);

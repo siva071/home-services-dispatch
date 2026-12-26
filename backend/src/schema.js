@@ -120,4 +120,8 @@ ALTER TABLE workers ADD COLUMN IF NOT EXISTS vendor_id integer REFERENCES users;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS completed_at timestamptz;
 UPDATE orders SET completed_at = coalesce(assigned_at, created_at) WHERE status = 'done' AND completed_at IS NULL;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false;
+
+-- The vendor who has the vendor app open right now. Demo orders go to them (see auto.js).
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS auto_vendor integer;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS auto_vendor_seen timestamptz;
 `;

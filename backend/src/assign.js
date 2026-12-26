@@ -35,7 +35,7 @@ const RANK = `
     JOIN workers w ON w.user_id = ws.worker_id AND w.online
     JOIN users u ON u.id = w.user_id
     JOIN areas wa ON wa.id = w.area_id
-    WHERE o.id = $1
+    WHERE o.id = $1 AND ($2::int IS NULL OR w.vendor_id = $2)
       AND NOT EXISTS (SELECT 1 FROM offers f
         WHERE f.order_id = o.id AND f.round = o.round AND f.worker_id = w.user_id)
       AND NOT EXISTS (SELECT 1 FROM orders x
@@ -51,8 +51,11 @@ const RANK = `
   ORDER BY score DESC, km, id LIMIT 1`;
 
 // Picks the best worker for an order. Call inside a transaction after lockAssignments().
-export async function assign(q, orderId) {
-  const [best] = await q(RANK, [orderId]);
+// Demo orders may name a vendor to try first. Real orders always go to the best worker of any vendor.
+export async function assign(q, orderId, vendorFirst = null) {
+  let best;
+  if (vendorFirst) [best] = await q(RANK, [orderId, vendorFirst]);
+  if (!best) [best] = await q(RANK, [orderId, null]);
   if (!best) {
     await q(`UPDATE orders SET status='unassigned', worker_id=NULL, offer_expires_at=NULL WHERE id=$1`, [orderId]);
     await note(q, orderId, 'No free worker left. Sent to admin.');
