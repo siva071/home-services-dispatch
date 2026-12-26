@@ -30,7 +30,7 @@ before(async () => {
   server = app.listen(0); await new Promise((r) => server.once('listening', r));
   users = (await call('', '/demo-users')).body; cat = (await call('', '/catalog')).body;
   asha = await login('Asha Rao'); admin = await login('Admin');
-  await query('UPDATE settings SET auto_left=0');
+  await query('UPDATE settings SET auto_left=0, auto_start=false');   // no surprise orders during the tests
   assert.equal((await call(admin, '/admin')).body.settings.auto_accept, true);
   await query('UPDATE settings SET auto_accept=false');   // the first tests cover accept and reject
 });
@@ -240,4 +240,17 @@ test('only online vendors get orders, and going online picks up waiting ones', a
   assert.equal((await call(v, '/vendor/online', { online: false })).status, 200);
   assert.equal((await order(oid)).worker, 'Switch Plumber');                                  // keeps the job it has
   await query('UPDATE workers SET online=true WHERE user_id = ANY($1)', [off.map((x) => x.user_id)]);
+});
+
+test('opening the vendor app starts orders by itself, once, and the admin can still stop them', async () => {
+  await query('UPDATE settings SET auto_start=true, auto_left=0');
+  const { token: v } = (await call('', '/demo-vendor', { name: 'Fresh Vendor' })).body;
+  await call(v, '/vendor/workers', { name: 'Fresh Painter', areaId: cat.areas[0].id, serviceIds: [cat.services.find((s) => s.name === 'Painting').id] });
+  const first = (await call(v, '/vendor')).body.orders.filter((o) => o.worker === 'Fresh Painter').length;
+  assert.ok(first >= 1);
+  await call(v, '/vendor'); assert.equal((await call(v, '/vendor')).body.orders.length, first);       // not on every refresh
+  assert.ok((await call(admin, '/admin')).body.settings.auto_left > 0);
+  await call(admin, '/admin/auto-orders', { on: false });
+  await call(v, '/vendor'); assert.equal((await call(admin, '/admin')).body.settings.auto_left, 0);
+  await query('UPDATE settings SET auto_start=false');
 });

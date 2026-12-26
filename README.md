@@ -46,7 +46,7 @@ Log in as a vendor to see its workers, orders and completed value, and to add wo
 
 The vendor app is a separate website in `vendor-app`: Home, Orders (move a job to another worker), Workers (add, edit, remove),
 Earnings, and the company name. New companies can register there while demo login is on.
-While a vendor has the app open, demo orders are for its services and go to its workers first. Orders that customers place
+Opening the vendor app starts the demo orders by itself. While a vendor has the app open, demo orders are for its services and go to its workers first. Orders that customers place
 themselves always go to the best worker of any vendor.
 
 It has no database of its own: it uses the main app's API, so both show the same data.

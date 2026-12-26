@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { query, tx } from './db.js';
 import { finishJobs, giveWaitingOrders } from './finish.js';
 import { BASE_AREA, FREE_AFTER_MINUTES } from './sample.js';
-import { AUTO_COUNT, autoOrder } from './auto.js';
+import { AUTO_COUNT, autoOrder, vendorSeen } from './auto.js';
 import { Problem, assign, closeOffer, expireOffers, lockAssignments, lockOrder, note, reject } from './assign.js';
 
 export const app = express();
@@ -34,10 +34,7 @@ const role = (...roles) => async (req, _res, next) => {
   if (!user) throw new Problem(401, 'Please log in');
   if (!roles.includes(user.role)) throw new Problem(403, 'Not allowed for this account');
   req.user = user;
-  if (demo() && user.role === 'vendor') {
-    await query(`UPDATE settings SET auto_vendor=$1, auto_vendor_seen=now()
-      WHERE auto_vendor IS DISTINCT FROM $1 OR auto_vendor_seen IS NULL OR auto_vendor_seen < now() - interval '5 seconds'`, [user.id]);
-  }
+  if (demo() && user.role === 'vendor') await vendorSeen(user.id);
   if (demo()) await finishJobs().then(autoOrder).catch((e) => console.error('Demo step failed:', e.message));
   await expireOffers();   // also checked here because serverless hosts have no background timer
   next();
@@ -221,6 +218,7 @@ const addWorker = (vendorId, b) => tx(async (q) => {
   const skills = await q('INSERT INTO worker_services SELECT $1, id FROM services WHERE id = ANY($2) RETURNING service_id', [u.id, b.serviceIds]);
   if (!skills.length) throw new Problem(400, 'Unknown service');
   await giveWaitingOrders(q, [u.id]);
+  if (demo()) await q('UPDATE settings SET auto_next=now() WHERE auto_start');   // show the new worker an order soon
   return u.id;
 });
 app.post('/api/vendor/workers', role('vendor'), async (req, res) => {

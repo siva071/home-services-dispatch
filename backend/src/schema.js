@@ -130,4 +130,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT fals
 
 -- A vendor's own on/off switch. Orders are assigned automatically to online vendors only.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS vendor_online boolean NOT NULL DEFAULT true;
+
+-- Opening the vendor app starts the demo orders by itself (see vendorOpened in auto.js).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS vendor_seen timestamptz;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS auto_start boolean NOT NULL DEFAULT true;
 `;

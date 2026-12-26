@@ -1,4 +1,4 @@
-import { tx } from './db.js';
+import { query, tx } from './db.js';
 import { BASE_AREA } from './sample.js';
 import { assign, lockAssignments, note } from './assign.js';
 
@@ -32,3 +32,20 @@ export const autoOrder = () => tx(async (q) => {
   await lockAssignments(q);
   await demoOrder(q, due.vendor);
 });
+
+// Called on every request from the vendor app. When a vendor has just opened it (nothing from them for a
+// minute), an order is due at once, and stopped demo orders start again. If the admin presses Stop while
+// the vendor app is open, they stay stopped.
+export async function vendorSeen(vendorId) {
+  const opened = await query(`UPDATE users SET vendor_seen=now() WHERE id=$1
+    AND (vendor_seen IS NULL OR vendor_seen < now() - interval '60 seconds') RETURNING id`, [vendorId]);
+  if (opened.length) {
+    await query(`UPDATE settings SET auto_vendor=$1, auto_vendor_seen=now(), auto_next=now(),
+      auto_gap = CASE WHEN auto_left = 0 THEN 300 ELSE auto_gap END,
+      auto_left = CASE WHEN auto_left = 0 THEN $2 ELSE auto_left END WHERE auto_start`, [vendorId, AUTO_COUNT]);
+  } else {
+    await query(`UPDATE users SET vendor_seen=now() WHERE id=$1 AND vendor_seen < now() - interval '5 seconds'`, [vendorId]);
+  }
+  await query(`UPDATE settings SET auto_vendor=$1, auto_vendor_seen=now()
+    WHERE auto_vendor IS DISTINCT FROM $1 OR auto_vendor_seen IS NULL OR auto_vendor_seen < now() - interval '5 seconds'`, [vendorId]);
+}
