@@ -134,4 +134,16 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS vendor_online boolean NOT NULL DEFAUL
 -- Opening the vendor app starts the demo orders by itself (see vendorOpened in auto.js).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS vendor_seen timestamptz;
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS auto_start boolean NOT NULL DEFAULT true;
+
+-- When every vendor is offline, orders may go straight to the workers (the admin can turn this off).
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS direct_when_offline boolean NOT NULL DEFAULT true;
+CREATE OR REPLACE FUNCTION all_vendors_offline() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM users v JOIN workers w ON w.vendor_id = v.id AND NOT w.removed
+    WHERE v.role = 'vendor' AND NOT v.removed AND v.vendor_online)
+$$;
+CREATE OR REPLACE FUNCTION vendor_gets_orders(vendor integer) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT vendor IS NULL
+    OR EXISTS (SELECT 1 FROM users v WHERE v.id = vendor AND v.vendor_online)
+    OR ((SELECT direct_when_offline FROM settings) AND all_vendors_offline())
+$$;
 `;

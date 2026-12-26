@@ -10,12 +10,13 @@ function Rules({ start, busy, act }) {
   const [s, setS] = useState(start);
   const [saved, setSaved] = useState(false);
   const set = (k, v) => { setS({ ...s, [k]: v }); setSaved(false); };
-  const save = async (e) => { e.preventDefault(); const { auto_left, auto_gap, auto_in, ...rest } = s; setSaved(!!(await act('/admin/settings', rest, 'PUT'))); };
+  const save = async (e) => { e.preventDefault(); const { auto_left, auto_gap, auto_in, all_offline, ...rest } = s; setSaved(!!(await act('/admin/settings', rest, 'PUT'))); };
   return (
     <form onSubmit={save}><h2>Assignment rules</h2>
       <p className="mute" style={{ margin: '6px 0 14px' }}>A worker must have the skill, be online with an online vendor, and be free at that time. These settings then decide who is asked first.</p>
       {RULES.map(([k, t]) => <div key={k}><label className="f" htmlFor={k}>{t}</label><input type="range" id={k} min="0" max="10" value={s[k]} onChange={(e) => set(k, +e.target.value)} /></div>)}
       <label className="check"><input type="checkbox" checked={s.auto_accept} onChange={(e) => set('auto_accept', e.target.checked)} />Assign directly, without asking the worker</label>
+      <label className="check"><input type="checkbox" checked={s.direct_when_offline} onChange={(e) => set('direct_when_offline', e.target.checked)} />If all vendors are offline, assign to workers directly</label>
       <label className="f" htmlFor="secs" style={{ marginTop: 10 }}>Time to respond</label>
       <select id="secs" value={s.offer_seconds} disabled={s.auto_accept} onChange={(e) => set('offer_seconds', +e.target.value)}>{[30, 60, 180].map((n) => <option key={n} value={n}>{n} seconds</option>)}</select>
       <div className="row" style={{ marginTop: 14 }}><button className="go" disabled={busy}>Save rules</button>{saved && <span role="status">Saved</span>}</div>
@@ -23,12 +24,17 @@ function Rules({ start, busy, act }) {
   );
 }
 function Manual({ o, workers, busy, act }) {
-  const able = workers.filter((w) => w.skills.includes(o.service));
-  const [pick, setPick] = useState(able[0]?.id);
+  const waiting = o.status === 'unassigned';
+  const [open, setOpen] = useState(false);
+  const [pick, setPick] = useState('');
+  const able = workers.filter((w) => w.skills.includes(o.service) && w.id !== o.worker_id);
+  const to = able.some((w) => w.id === pick) ? pick : able[0]?.id;
+  if (!waiting && !open) return <button style={{ marginTop: 8 }} onClick={() => setOpen(true)}>Change worker</button>;
   return (
-    <div className="stack"><select aria-label={`Worker for order ${o.id}`} value={pick} onChange={(e) => setPick(+e.target.value)}>{able.map((w) => <option key={w.id} value={w.id}>{w.name}{w.online ? '' : ' (offline)'}, {w.load} in hand</option>)}</select>
-      <div className="row"><button className="go" disabled={busy || !pick} onClick={() => act(`/admin/orders/${o.id}/assign`, { workerId: pick })}>Assign</button>
-        <button disabled={busy} onClick={() => act(`/admin/orders/${o.id}/retry`)}>Ask everyone again</button></div></div>
+    <div className="stack"><label className="f" htmlFor={`m-${o.id}`} style={{ margin: 0 }}>Assign a worker directly</label>
+      <select id={`m-${o.id}`} value={to} onChange={(e) => setPick(+e.target.value)}>{able.map((w) => <option key={w.id} value={w.id}>{w.name}, {w.vendor || 'no vendor'}, {w.load} in hand{w.online ? '' : ' (offline)'}</option>)}</select>
+      <div className="row"><button className="go" disabled={busy || !to} onClick={async () => { if (await act(`/admin/orders/${o.id}/assign`, { workerId: to })) setOpen(false); }}>Assign</button>
+        {waiting ? <button disabled={busy} onClick={() => act(`/admin/orders/${o.id}/retry`)}>Search again</button> : <button onClick={() => setOpen(false)}>Keep {o.worker}</button>}</div></div>
   );
 }
 function Auto({ s, busy, act }) {
@@ -70,6 +76,7 @@ function Vendors({ data, busy, act }) {
   const add = async (e) => { e.preventDefault(); if (await act('/admin/vendors', { name })) setName(''); };
   return (
     <section style={{ marginBottom: 36 }}><h2>Vendors ({data.vendors.filter((v) => v.online).length} of {data.vendors.length} online)</h2><p className="mute" style={{ margin: '6px 0 14px' }}>Only online vendors get orders automatically. Click a vendor to see its workers, orders and earnings.</p>
+      {data.settings.all_offline && <div className="live offered" style={{ textAlign: 'left', marginBottom: 14 }} role="status"><h3>All vendors are offline</h3><p className="mute">{data.settings.direct_when_offline ? 'New orders go directly to free workers, without a vendor being online.' : 'New orders wait under Needs admin. Choose a worker for each one in the Orders list.'}</p></div>}
       {data.vendors.map((v) => <VendorDetails key={v.id} v={v} workers={data.workers} orders={data.orders} busy={busy} act={act} />)}
       <form onSubmit={add} className="item"><label className="f" htmlFor="vname">Add a vendor</label>
         <div className="row" style={{ flexWrap: 'nowrap', maxWidth: 480 }}><input type="text" id="vname" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={40} placeholder="Company name" />
@@ -90,7 +97,7 @@ function Admin() {
           {data.orders.map((o) => (
             <div className="item" key={o.id}><div className="row between"><h3>{o.id}, {o.service}</h3><Tag status={o.status} /></div>
               <p>{o.customer}, {o.area}<br />{when(o)}{o.worker && <><br />{o.vendor && <>Vendor: <b>{o.vendor}</b><br /></>}Worker: <b>{o.worker}</b>{o.distance != null && `, ${o.distance} km away`}{data.demo && o.free_in != null && <><br />Free again in {o.free_in} min</>}</>}</p>
-              {o.status === 'unassigned' && <Manual o={o} workers={data.workers} busy={busy} act={act} />}
+              {['unassigned', 'offered', 'assigned'].includes(o.status) && <Manual o={o} workers={data.workers} busy={busy} act={act} />}
               <details><summary>Order history</summary><ul className="log">{o.events.map((e, i) => <li key={i}>{new Date(e.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {e.note}</li>)}</ul></details></div>))}</div>
         <div><Rules start={data.settings} busy={busy} act={act} />
           <h2 style={{ margin: '32px 0 14px' }}>Workers</h2>{data.workers.map((w) => (

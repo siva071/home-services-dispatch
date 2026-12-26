@@ -9,8 +9,7 @@ export async function giveWaitingOrders(q, workerIds) {
   const waiting = await q(`SELECT o.id FROM orders o
     WHERE o.status='unassigned' AND o.day >= (now() AT TIME ZONE 'Asia/Kolkata')::date
       AND EXISTS (SELECT 1 FROM worker_services ws JOIN workers w ON w.user_id=ws.worker_id AND w.online
-          LEFT JOIN users ve ON ve.id=w.vendor_id
-        WHERE ws.service_id=o.service_id AND ws.worker_id = ANY($1) AND ve.vendor_online IS NOT FALSE
+        WHERE ws.service_id=o.service_id AND ws.worker_id = ANY($1) AND vendor_gets_orders(w.vendor_id)
           AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.worker_id=w.user_id AND x.day=o.day AND x.slot=o.slot
             AND x.status IN ('offered','assigned','started')))
     ORDER BY o.id LIMIT 10 FOR UPDATE OF o`, [workerIds]);
@@ -20,6 +19,10 @@ export async function giveWaitingOrders(q, workerIds) {
     await assign(q, o.id);
   }
 }
+
+// Tries every worker for the waiting orders, after a switch that changes who may get orders.
+export const giveWaitingToAnyone = async (q) =>
+  giveWaitingOrders(q, (await q('SELECT user_id FROM workers WHERE NOT removed')).map((w) => w.user_id));
 
 // Demo rule: a job is completed FREE_AFTER_MINUTES after it was assigned, and its worker is free again.
 export async function finishJobs() {

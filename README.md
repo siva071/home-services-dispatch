@@ -41,7 +41,7 @@ If they reject or don't reply in time, the next best worker is asked. If nobody 
 
 ## Vendors
 
-Vendors are companies that own workers. Every order goes to the best worker of any online vendor (vendors have an Online/Offline switch), and shows which vendor that is.
+Vendors are companies that own workers. Every order goes to the best worker of any online vendor (vendors have an Online/Offline switch; if all are offline, orders go directly to workers), and shows which vendor that is.
 Log in as a vendor to see its workers, orders and completed value, and to add workers. The admin adds new vendors, can add workers to any vendor, and can remove a vendor. Its jobs that have not started then go to other workers by themselves.
 
 The vendor app is a separate website in `vendor-app`: Home, Orders (move a job to another worker), Workers (add, edit, remove),

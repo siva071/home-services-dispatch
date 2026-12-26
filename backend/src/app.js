@@ -3,7 +3,7 @@ import helmet from 'helmet';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { query, tx } from './db.js';
-import { finishJobs, giveWaitingOrders } from './finish.js';
+import { finishJobs, giveWaitingOrders, giveWaitingToAnyone } from './finish.js';
 import { BASE_AREA, FREE_AFTER_MINUTES } from './sample.js';
 import { AUTO_COUNT, autoOrder, vendorSeen } from './auto.js';
 import { Problem, assign, closeOffer, expireOffers, lockAssignments, lockOrder, note, reject } from './assign.js';
@@ -276,7 +276,7 @@ const vendorOnline = (vendorId, on) => tx(async (q) => {
   await lockAssignments(q);
   const hit = await q(`UPDATE users SET vendor_online=$2 WHERE id=$1 AND role='vendor' AND NOT removed RETURNING id`, [vendorId, on]);
   if (!hit.length) throw new Problem(404, 'Vendor not found');
-  if (on) await giveWaitingOrders(q, (await q('SELECT user_id FROM workers WHERE vendor_id=$1', [vendorId])).map((w) => w.user_id));
+  await giveWaitingToAnyone(q);   // also after going offline: that may have been the last online vendor
 });
 const onOff = z.object({ online: z.boolean() });
 app.post('/api/vendor/online', role('vendor'), async (req, res) => {
@@ -346,7 +346,7 @@ app.get('/api/admin', role('admin'), async (_req, res) => {
     query(`SELECT o.*, (SELECT json_agg(json_build_object('note', e.note, 'at', e.at) ORDER BY e.id) FROM order_events e WHERE e.order_id=o.id) AS events
            FROM (${ORDER}) o ORDER BY (o.status='unassigned') DESC, o.id DESC LIMIT 100`),
     query(`${TEAM} WHERE NOT w.removed ORDER BY u.name`),
-    query(`SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, auto_left, auto_gap,
+    query(`SELECT w_distance, w_load, w_rating, offer_seconds, auto_accept, direct_when_offline, all_vendors_offline() AS all_offline, auto_left, auto_gap,
       greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS auto_in FROM settings`),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
     query(`SELECT v.id, v.name, v.vendor_online AS online,
@@ -364,9 +364,15 @@ app.get('/api/admin', role('admin'), async (_req, res) => {
 });
 const weight = z.int().min(0).max(10);
 app.put('/api/admin/settings', role('admin'), async (req, res) => {
-  const s = body(z.object({ w_distance: weight, w_load: weight, w_rating: weight, offer_seconds: z.int().min(10).max(600), auto_accept: z.boolean() }), req);
-  await query('UPDATE settings SET w_distance=$1, w_load=$2, w_rating=$3, offer_seconds=$4, auto_accept=$5',
-    [s.w_distance, s.w_load, s.w_rating, s.offer_seconds, s.auto_accept]);
+  const s = body(z.object({ w_distance: weight, w_load: weight, w_rating: weight, offer_seconds: z.int().min(10).max(600), auto_accept: z.boolean(),
+    direct_when_offline: z.boolean().optional() }), req);
+  await tx(async (q) => {
+    await lockAssignments(q);
+    await q(`UPDATE settings SET w_distance=$1, w_load=$2, w_rating=$3, offer_seconds=$4, auto_accept=$5,
+      direct_when_offline=coalesce($6, direct_when_offline)`,
+    [s.w_distance, s.w_load, s.w_rating, s.offer_seconds, s.auto_accept, s.direct_when_offline ?? null]);
+    await giveWaitingToAnyone(q);
+  });
   res.json({ ok: true });
 });
 app.post('/api/admin/auto-orders', role('admin'), async (req, res) => {
@@ -391,12 +397,15 @@ app.post('/api/admin/orders/:id/assign', role('admin'), async (req, res) => {
   await tx(async (q) => {
     await lockAssignments(q);
     const o = await lockOrder(q, id(req));
-    if (o.status !== 'unassigned') throw new Problem(409, 'This order already has a worker');
+    if (!['unassigned', 'offered', 'assigned'].includes(o.status)) throw new Problem(409, 'This job has already started or ended');
+    if (o.worker_id === workerId) throw new Problem(409, 'This worker already has the job');
     const [w] = await q(`SELECT u.name FROM worker_services ws JOIN users u ON u.id=ws.worker_id JOIN workers k ON k.user_id=u.id AND NOT k.removed
       WHERE ws.worker_id=$1 AND ws.service_id=$2`, [workerId, o.service_id]);
     if (!w) throw new Problem(400, 'This worker does not do that service');
-    await q(`UPDATE orders SET status='assigned', worker_id=$2, assigned_at=now() WHERE id=$1`, [o.id, workerId]);
+    await q(`UPDATE orders SET status='assigned', worker_id=$2, offer_expires_at=NULL, assigned_at=now() WHERE id=$1`, [o.id, workerId]);
+    await closeOffer(q, o.id, 'cancelled');
     await note(q, o.id, `Admin assigned ${w.name}`);
+    if (o.worker_id) await giveWaitingOrders(q, [o.worker_id]);
   });
   res.json({ ok: true });
 });

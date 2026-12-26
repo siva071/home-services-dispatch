@@ -7,15 +7,21 @@ export const AUTO_COUNT = 100;     // demo orders per start, so a forgotten tab 
 // Places one random order for one of the customers and assigns it, the same way a real order is assigned.
 // If a vendor has the vendor app open, the order is for a service of theirs and goes to their workers first.
 async function demoOrder(q, vendor) {
+  const [s] = await q(`SELECT id, price FROM services
+    ORDER BY EXISTS (SELECT 1 FROM worker_services ws JOIN workers w ON w.user_id=ws.worker_id
+      WHERE ws.service_id=services.id AND w.vendor_id=$1 AND w.online) DESC, random() LIMIT 1`, [vendor]);
+  // A random time in the next 6 days, at which a suitable worker is free if there is any.
+  const [t] = await q(`SELECT t.day, t.slot FROM (
+      SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date + d AS day, slot FROM generate_series(1, 6) d, generate_series(0, 3) slot) t
+    ORDER BY EXISTS (SELECT 1 FROM workers w JOIN worker_services ws ON ws.worker_id=w.user_id AND ws.service_id=$1
+      WHERE w.online AND vendor_gets_orders(w.vendor_id) AND ($2::int IS NULL OR w.vendor_id=$2)
+        AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.worker_id=w.user_id AND x.day=t.day AND x.slot=t.slot
+          AND x.status IN ('offered','assigned','started'))) DESC, random() LIMIT 1`, [s.id, vendor]);
   const [o] = await q(`INSERT INTO orders (customer_id, service_id, area_id, address, day, slot, price)
-    SELECT c.id, s.id, a.id, 'Sample address',
-      (now() AT TIME ZONE 'Asia/Kolkata')::date + 1 + floor(random() * 6)::int, floor(random() * 4)::int, s.price
+    SELECT c.id, $2, a.id, 'Sample address', $3, $4, $5
     FROM (SELECT id FROM users WHERE role='customer' AND name <> 'Sample customer' ORDER BY random() LIMIT 1) c,
-         (SELECT id, price FROM services
-          ORDER BY EXISTS (SELECT 1 FROM worker_services ws JOIN workers w ON w.user_id=ws.worker_id
-            WHERE ws.service_id=services.id AND w.vendor_id=$2 AND w.online) DESC, random() LIMIT 1) s,
          (SELECT id FROM areas WHERE name=$1) a
-    RETURNING id`, [BASE_AREA, vendor]);
+    RETURNING id`, [BASE_AREA, s.id, t.day, t.slot, s.price]);
   if (!o) return;
   await note(q, o.id, 'Automatic demo order received');
   await assign(q, o.id, vendor);

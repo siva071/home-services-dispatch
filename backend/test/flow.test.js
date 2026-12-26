@@ -254,3 +254,25 @@ test('opening the vendor app starts orders by itself, once, and the admin can st
   await call(v, '/vendor'); assert.equal((await call(admin, '/admin')).body.settings.auto_left, 0);
   await query('UPDATE settings SET auto_start=false');
 });
+
+test('all vendors offline: orders go directly to workers, or wait for the admin if that is off', async () => {
+  const rules = { w_distance: 5, w_load: 3, w_rating: 2, offer_seconds: 60, auto_accept: true };
+  await call(admin, '/admin/settings', { ...rules, direct_when_offline: false }, 'PUT');
+  await query("UPDATE users SET vendor_online=false WHERE role='vendor'");
+  const { body: { id: a } } = await book('Carpentry', 'Kalyan Nagar', 14, 0);
+  assert.equal((await order(a)).status, 'unassigned');
+  assert.equal((await call(admin, '/admin')).body.settings.all_offline, true);
+  const able = (await call(admin, '/admin')).body.workers.filter((w) => w.skills.includes('Carpentry'));
+  assert.equal((await call(admin, `/admin/orders/${a}/assign`, { workerId: able[0].id })).status, 200);         // by hand
+  assert.equal((await call(admin, `/admin/orders/${a}/assign`, { workerId: able[1].id })).status, 200);         // change it
+  assert.equal((await order(a)).worker, able[1].name);
+  const { body: { id: b } } = await book('Carpentry', 'Kalyan Nagar', 14, 1);
+  assert.equal((await order(b)).status, 'unassigned');
+  await call(admin, '/admin/settings', { ...rules, direct_when_offline: true }, 'PUT');
+  assert.equal((await order(b)).status, 'assigned');                                                            // by itself
+  const home = users.find((u) => u.name === 'HomeCraft Works').id;
+  await call(admin, `/admin/vendors/${home}/online`, { online: true });
+  const { body: { id: c } } = await book('Carpentry', 'Kalyan Nagar', 14, 2);
+  assert.equal((await order(c)).vendor, 'HomeCraft Works');                                                     // one online again
+  await query("UPDATE users SET vendor_online=true WHERE role='vendor'");
+});
