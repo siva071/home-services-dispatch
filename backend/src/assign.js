@@ -59,7 +59,7 @@ export async function assign(q, orderId) {
     return;
   }
   const [set] = await q('SELECT offer_seconds, auto_accept FROM settings');
-  await q(`UPDATE orders SET status=$3, worker_id=$2,
+  await q(`UPDATE orders SET status=$3, worker_id=$2, assigned_at = CASE WHEN $3 = 'assigned' THEN now() END,
              offer_expires_at = CASE WHEN $3 = 'offered' THEN now() + make_interval(secs => $4) END
            WHERE id=$1`,
     [orderId, best.id, set.auto_accept ? 'assigned' : 'offered', set.offer_seconds]);

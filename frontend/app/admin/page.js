@@ -59,7 +59,7 @@ function Admin() {
         <div><h2 style={{ marginBottom: 14 }}>Orders</h2>{!data.orders.length && <p className="mute">Orders will appear here.</p>}
           {data.orders.map((o) => (
             <div className="item" key={o.id}><div className="row between"><h3>{o.id}, {o.service}</h3><Tag status={o.status} /></div>
-              <p>{o.customer}, {o.area}<br />{when(o)}{o.worker && <><br />Worker: <b>{o.worker}</b>{o.distance != null && `, ${o.distance} km away`}</>}</p>
+              <p>{o.customer}, {o.area}<br />{when(o)}{o.worker && <><br />Worker: <b>{o.worker}</b>{o.distance != null && `, ${o.distance} km away`}{data.demo && o.free_in != null && <><br />Free again in {o.free_in} min</>}</>}</p>
               {o.status === 'unassigned' && <Manual o={o} workers={data.workers} busy={busy} act={act} />}
               <details><summary>Order history</summary><ul className="log">{o.events.map((e, i) => <li key={i}>{new Date(e.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: {e.note}</li>)}</ul></details></div>))}</div>
         <div><Rules start={data.settings} busy={busy} act={act} />

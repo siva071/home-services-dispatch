@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { query, tx } from './db.js';
+import { finishJobs, giveWaitingOrders } from './finish.js';
 import { BASE_AREA } from './sample.js';
 import { AUTO_COUNT, autoOrder } from './auto.js';
 import { Problem, assign, closeOffer, expireOffers, lockAssignments, lockOrder, note, reject } from './assign.js';
@@ -33,7 +34,7 @@ const role = (...roles) => async (req, _res, next) => {
   if (!user) throw new Problem(401, 'Please log in');
   if (!roles.includes(user.role)) throw new Problem(403, 'Not allowed for this account');
   req.user = user;
-  if (demo()) await autoOrder().catch((e) => console.error('Automatic order failed:', e.message));
+  if (demo()) await finishJobs().then(autoOrder).catch((e) => console.error('Demo step failed:', e.message));
   await expireOffers();   // also checked here because serverless hosts have no background timer
   next();
 };
@@ -65,6 +66,8 @@ const ORDER = `SELECT o.id, o.day, o.slot, o.price, o.status, o.stars, o.address
     s.name AS service, a.name AS area, c.name AS customer, c.phone AS customer_phone,
     wu.name AS worker, wu.phone AS worker_phone, w.rating AS worker_rating,
     greatest(0, ceil(extract(epoch FROM o.offer_expires_at - now())))::int AS seconds_left,
+    CASE WHEN o.status IN ('assigned','started') THEN
+      greatest(0, ceil(extract(epoch FROM coalesce(o.assigned_at, o.created_at) + interval '1 hour' - now()) / 60))::int END AS free_in,
     (SELECT f.distance FROM offers f WHERE f.order_id=o.id AND f.worker_id=o.worker_id ORDER BY f.id DESC LIMIT 1) AS distance,
     (SELECT count(*)::int FROM offers f WHERE f.order_id=o.id AND f.round=o.round) AS asked
   FROM orders o JOIN services s ON s.id=o.service_id JOIN areas a ON a.id=o.area_id JOIN users c ON c.id=o.customer_id
@@ -128,7 +131,7 @@ app.get('/api/worker', role('worker'), async (req, res) => {
   const [me] = await query('SELECT w.online, w.rating, a.name AS area FROM workers w JOIN areas a ON a.id=w.area_id WHERE w.user_id=$1', [req.user.id]);
   const jobs = await query(`${ORDER} WHERE o.worker_id=$1 AND o.status<>'cancelled' ORDER BY o.day, o.slot, o.id LIMIT 100`, [req.user.id]);
   // Address and phone are shared only after the worker accepts.
-  res.json({ ...me, name: req.user.name, jobs: jobs.map((o) => (o.status === 'offered' ? { ...o, address: null, customer_phone: null } : o)) });
+  res.json({ ...me, demo: demo(), name: req.user.name, jobs: jobs.map((o) => (o.status === 'offered' ? { ...o, address: null, customer_phone: null } : o)) });
 });
 app.post('/api/worker/online', role('worker'), async (req, res) => {
   const { online } = body(z.object({ online: z.boolean() }), req);
@@ -137,12 +140,15 @@ app.post('/api/worker/online', role('worker'), async (req, res) => {
 });
 const move = (from, to, text) => async (req, res) => {
   await tx(async (q) => {
+    if (to === 'done') await lockAssignments(q);
     const o = await lockOrder(q, id(req));
     if (o.worker_id !== req.user.id || o.status !== from) throw new Problem(409, 'This job has changed. Refresh and try again.');
     if (from === 'offered' && o.offer_expires_at <= new Date()) throw new Problem(409, 'Time ran out for this request');
-    await q('UPDATE orders SET status=$2, offer_expires_at=NULL WHERE id=$1', [o.id, to]);
+    await q(`UPDATE orders SET status=$2, offer_expires_at=NULL,
+      assigned_at = CASE WHEN $2 = 'assigned' THEN now() ELSE assigned_at END WHERE id=$1`, [o.id, to]);
     if (to === 'assigned') await closeOffer(q, o.id, 'accepted');
     await note(q, o.id, `${req.user.name} ${text}`);
+    if (to === 'done') await giveWaitingOrders(q, [req.user.id]);
   });
   res.json({ ok: true });
 };
@@ -167,7 +173,7 @@ app.get('/api/admin', role('admin'), async (_req, res) => {
       greatest(0, ceil(extract(epoch FROM auto_next - now())))::int AS auto_in FROM settings`),
     query('SELECT status, count(*)::int AS n FROM orders GROUP BY status'),
   ]);
-  res.json({ orders, workers, settings: settings[0], counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
+  res.json({ orders, workers, settings: { ...settings[0] }, demo: demo(), counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
 });
 const weight = z.int().min(0).max(10);
 app.put('/api/admin/settings', role('admin'), async (req, res) => {
@@ -202,7 +208,7 @@ app.post('/api/admin/orders/:id/assign', role('admin'), async (req, res) => {
     const [w] = await q(`SELECT u.name FROM worker_services ws JOIN users u ON u.id=ws.worker_id
       WHERE ws.worker_id=$1 AND ws.service_id=$2`, [workerId, o.service_id]);
     if (!w) throw new Problem(400, 'This worker does not do that service');
-    await q(`UPDATE orders SET status='assigned', worker_id=$2 WHERE id=$1`, [o.id, workerId]);
+    await q(`UPDATE orders SET status='assigned', worker_id=$2, assigned_at=now() WHERE id=$1`, [o.id, workerId]);
     await note(q, o.id, `Admin assigned ${w.name}`);
   });
   res.json({ ok: true });

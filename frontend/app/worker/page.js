@@ -10,7 +10,7 @@ function Worker() {
   const done = data.jobs.filter((o) => o.status === 'done').reverse();
   const card = (o) => (
     <div className="item" key={o.id}><div className="row between"><h3>{o.id}, {o.service}</h3><Tag status={o.status} /></div>
-      <p>{when(o)}<br />{o.customer}, {o.customer_phone}<br />{o.address}, {o.area}</p>
+      <p>{when(o)}<br />{o.customer}, {o.customer_phone}<br />{o.address}, {o.area}{data.demo && o.free_in != null && <><br />Finishes by itself in {o.free_in} min</>}</p>
       <div style={{ marginTop: 10 }}>
         {o.status === 'assigned' && <button className="go" disabled={busy} onClick={() => act(`/jobs/${o.id}/start`)}>Start job</button>}
         {o.status === 'started' && <button className="go" disabled={busy} onClick={() => act(`/jobs/${o.id}/done`)}>Mark completed</button>}</div></div>);
